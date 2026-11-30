@@ -44,6 +44,10 @@ export type Loan = {
   source: "sample" | "call_leads" | "vesta";
   /** Extra read-only facts shown on the loan file (e.g. straight from the Vesta pipeline view). */
   facts?: { label: string; value: string }[];
+  /** Vesta stage name as Vesta shows it. */
+  vestaStage?: string | null;
+  /** Raw dates and facts from the pipeline view, for a quick task checklist. */
+  taskFacts?: import("./tasks/facts").PipelineFacts;
   callSummary?: string | null;
   phone?: string | null;
   email?: string | null;

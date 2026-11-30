@@ -3,6 +3,10 @@ import { LoanFile } from "@/components/LoanFile";
 import { loadLoan } from "@/lib/data";
 import { loadVestaLoanDetail } from "@/lib/vesta/loan";
 import { loadLoanTimeline } from "@/lib/timeline";
+import { loanTasksProps } from "@/lib/tasks/view";
+import { currentVestaEnv } from "@/lib/vesta/config";
+import { cookies } from "next/headers";
+import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -12,7 +16,11 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
   const timeline = await loadLoanTimeline(loan.id, vestaId).catch((e: Error) => ({ available: false, problem: e.message, items: [], lastSent: {}, lastVestaEvent: null }));
   if (!vestaId) return <LoanFile loan={loan} timeline={timeline} />;
 
-  const vesta = await loadVestaLoanDetail(vestaId);
+  const [{ raw, ...vesta }, env, session] = await Promise.all([loadVestaLoanDetail(vestaId), currentVestaEnv(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value)]);
+  const tasks = await loanTasksProps(loan, raw ?? null, env, session?.name ?? "admin").catch((e: Error) => {
+    console.error("loan tasks:", e);
+    return null;
+  });
   // Real conditions from Vesta replace the empty list on the pipeline row.
   // The full loan fills header fields the pipeline view may not carry.
   const h = vesta.headline;
@@ -28,5 +36,5 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
     closing: !loan.closing && h.closing ? h.closing : loan.closing,
     conditions: vesta.conditions.map(({ text, owner, status }) => ({ text, owner, status })),
   };
-  return <LoanFile loan={merged} vesta={vesta} timeline={timeline} />;
+  return <LoanFile loan={merged} vesta={vesta} timeline={timeline} tasks={tasks} />;
 }

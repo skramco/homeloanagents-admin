@@ -1,0 +1,195 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
+import { buildChecklist, MANUAL_STATUSES, signoffRoles, type TaskSettings, type TaskStatus } from "@/lib/tasks/engine";
+import { applyOverrides, emptyFacts, type DateKey, type FactOverrides } from "@/lib/tasks/facts";
+import { BOTS, TEMPLATE_BY_ID, type LoanType } from "@/lib/tasks/map";
+import { NA_APPROVERS, OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
+import {
+  loadLoanTaskState,
+  loadSettings,
+  recordNudges,
+  recordTask,
+  saveBotSettings,
+  saveOverrides,
+  saveSettings,
+  seedTaskMap,
+  type BotSettings,
+} from "@/lib/tasks/store";
+
+export type ActionResult = { ok: true; note?: string } | { ok: false; error: string };
+
+async function who(): Promise<string | null> {
+  const s = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
+  return s?.name ?? null;
+}
+
+/** The loan's checklist as saved (no Vesta call), for checking a request against the rules. */
+async function current(loanRef: string) {
+  const [state, settings] = await Promise.all([loadLoanTaskState(loanRef), loadSettings()]);
+  const facts = applyOverrides(state.facts ?? emptyFacts(), state.overrides);
+  return { state, checklist: buildChecklist(facts, state.rows, settings) };
+}
+
+const done = (loanRef: string, r: string | null, note?: string): ActionResult => {
+  if (r) return { ok: false, error: r };
+  revalidatePath(`/loans/${loanRef}`);
+  revalidatePath("/tasks");
+  return { ok: true, note };
+};
+
+export async function markTaskDone(loanRef: string, templateId: string, evidence: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const t = TEMPLATE_BY_ID.get(templateId);
+  if (!t) return { ok: false, error: "Unknown task." };
+  const { checklist } = await current(loanRef);
+  const x = checklist.byId.get(templateId);
+  if (!x) return { ok: false, error: "This task isn't on this loan's checklist." };
+  if (x.blockedBy.length) return { ok: false, error: `Finish ${x.blockedBy.join(", ")} first.` };
+  // Hard gates: a later step can't be marked done while an upstream hard gate is open.
+  if (x.openGatesUpstream.length) return { ok: false, error: `Hard gate${x.openGatesUpstream.length > 1 ? "s" : ""} ${x.openGatesUpstream.join(", ")} must be done first.` };
+  if (!evidence.trim()) return { ok: false, error: `Add the evidence: ${t.output}.` };
+  const r = await recordTask(
+    loanRef,
+    templateId,
+    { manual_status: "done", completed_at: new Date().toISOString(), completed_by: me, evidence_ref: evidence.trim(), reopened_reason: null },
+    { kind: "status", actor: me, detail: { to: "done", evidence: evidence.trim() } },
+  );
+  return done(loanRef, r, x.needsSignoff ? `Saved. It still needs sign-off from: ${signoffRoles(t).join(" or ")}.` : undefined);
+}
+
+export async function signOffTask(loanRef: string, templateId: string, signerName: string, note: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const t = TEMPLATE_BY_ID.get(templateId);
+  if (!t || t.human_required !== "required") return { ok: false, error: "This task doesn't need a sign-off." };
+  const roles = signoffRoles(t);
+  const role = roles.find((r) => (ROLE_PEOPLE[r] as string[] | undefined)?.includes(me));
+  if (!role) return { ok: false, error: `Only ${roles.map((r) => (ROLE_PEOPLE[r] ?? []).join(" or ")).join(" or ")} can sign off this task.` };
+  if (OUTSIDE_ROLES.has(role) && !signerName.trim()) return { ok: false, error: `Name the ${role.replace(/_/g, " ")} who signed off.` };
+  const { state } = await current(loanRef);
+  const row = state.rows.find((r) => r.template_id === templateId);
+  const signoffs = row?.signoffs ?? [];
+  if (signoffs.some((s) => s.by === me)) return { ok: false, error: templateId === "FN-04" ? "The wire needs a second, different person." : "You already signed off." };
+  const at = new Date().toISOString();
+  const next = [...signoffs, { by: me, role, at, name: signerName.trim() || null, note: note.trim() || null }];
+  const r = await recordTask(loanRef, templateId, { human_signoffs: next, human_signoff_by: me, human_signoff_at: at } as never, { kind: "signoff", actor: me, detail: { role, name: signerName.trim() || null, note: note.trim() || null } });
+  return done(loanRef, r);
+}
+
+export async function setTaskStatus(loanRef: string, templateId: string, status: TaskStatus | "clear"): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (status !== "clear" && !MANUAL_STATUSES.includes(status)) return { ok: false, error: "That status can't be set by hand." };
+  const r = await recordTask(
+    loanRef,
+    templateId,
+    status === "clear" ? { manual_status: null, completed_at: null, completed_by: null, waived_reason: null, waived_by: null, na_reason: null, na_by: null } : { manual_status: status },
+    { kind: "status", actor: me, detail: { to: status === "clear" ? "reopened by hand" : status } },
+  );
+  return done(loanRef, r);
+}
+
+export async function waiveTask(loanRef: string, templateId: string, reason: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const t = TEMPLATE_BY_ID.get(templateId);
+  if (!t) return { ok: false, error: "Unknown task." };
+  if (t.gate_type === "regulatory" || t.hard_gate) return { ok: false, error: "Regulatory and hard-gate tasks can't be waived. Mark it not applicable with a reason instead, if it truly doesn't apply." };
+  if (!reason.trim()) return { ok: false, error: "Give a reason for the waiver." };
+  const r = await recordTask(loanRef, templateId, { manual_status: "waived", waived_reason: reason.trim(), waived_by: me }, { kind: "waive", actor: me, detail: { reason: reason.trim() } });
+  return done(loanRef, r);
+}
+
+export async function markNotApplicable(loanRef: string, templateId: string, reason: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const t = TEMPLATE_BY_ID.get(templateId);
+  if (!t) return { ok: false, error: "Unknown task." };
+  if (!reason.trim()) return { ok: false, error: "Give the reason it doesn't apply." };
+  if ((t.gate_type === "regulatory" || t.hard_gate) && !(NA_APPROVERS as string[]).includes(me)) {
+    return { ok: false, error: `This is a ${t.hard_gate ? "hard gate" : "regulatory task"}: only ${NA_APPROVERS.join(" or ")} can approve marking it not applicable.` };
+  }
+  const r = await recordTask(loanRef, templateId, { manual_status: "not_applicable", na_reason: reason.trim(), na_by: me }, { kind: "not_applicable", actor: me, detail: { reason: reason.trim() } });
+  return done(loanRef, r);
+}
+
+export async function logNudge(loanRef: string, templateId: string, via: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  await recordNudges(loanRef, [templateId], via || "logged by hand", me);
+  return done(loanRef, null);
+}
+
+const LOAN_TYPES: LoanType[] = ["purchase", "rate_term", "cash_out"];
+
+/** Sets (or clears, with null) a loan fact by hand. Everything recomputes on the next load. */
+export async function setLoanFact(loanRef: string, key: string, value: string | boolean | null): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const { state } = await current(loanRef);
+  const o: FactOverrides = { ...state.overrides, dates: { ...(state.overrides.dates ?? {}) }, flags: { ...(state.overrides.flags ?? {}) }, by: { ...(state.overrides.by ?? {}) } };
+  if (key === "loanType") {
+    if (value !== null && !LOAN_TYPES.includes(value as LoanType)) return { ok: false, error: "Unknown loan type." };
+    o.loanType = value as LoanType | null;
+  } else if (key === "occupancy") {
+    if (value !== null && !["primary", "second_home", "investment"].includes(String(value))) return { ok: false, error: "Unknown occupancy." };
+    o.occupancy = value as FactOverrides["occupancy"];
+  } else if (key === "state") {
+    o.state = typeof value === "string" ? value.toUpperCase().slice(0, 2) : null;
+  } else if (key.startsWith("date:")) {
+    if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return { ok: false, error: "Use a date like 2026-12-15." };
+    o.dates![key.slice(5) as DateKey] = value as string | null;
+  } else if (key.startsWith("flag:")) {
+    if (value === null) delete o.flags![key.slice(5)];
+    else o.flags![key.slice(5)] = value === true || value === "true";
+  } else return { ok: false, error: "Unknown fact." };
+  if (value === null && !key.startsWith("flag:")) {
+    if (key === "loanType") delete o.loanType;
+    if (key === "occupancy") delete o.occupancy;
+    if (key === "state") delete o.state;
+  }
+  o.by![key] = me;
+  const r = await saveOverrides(loanRef, o, { actor: me, detail: { key, value } });
+  return done(loanRef, r);
+}
+
+// ── admin: task map, bots, settings ──
+
+export async function seedTaskMapAction(): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const r = await seedTaskMap(me);
+  revalidatePath("/tasks/map");
+  return r.ok ? { ok: true, note: r.message } : { ok: false, error: r.message };
+}
+
+export async function saveBotAction(id: string, patch: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes">): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (me !== "Mark" && me !== "Lorinn") return { ok: false, error: "Only Mark or Lorinn can change a bot." };
+  if (!BOTS.some((b) => b.id === id)) return { ok: false, error: "Unknown bot." };
+  if (!["off", "draft", "act_with_review", "act"].includes(patch.autonomy)) return { ok: false, error: "Unknown autonomy level." };
+  if (patch.sender_email && !/^[^@\s]+@homeloanagents\.com$/i.test(patch.sender_email.trim())) return { ok: false, error: "Use an @homeloanagents.com address." };
+  if (id === "lock_and_pricing" && patch.autonomy === "act") return { ok: false, error: "Lock & Pricing always needs Mark: it can't act on its own." };
+  const r = await saveBotSettings(id, { ...patch, sender_email: patch.sender_email?.trim() || null }, me);
+  revalidatePath("/bots");
+  return r ? { ok: false, error: r } : { ok: true };
+}
+
+export async function saveTaskSettingsAction(s: TaskSettings): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (me !== "Mark") return { ok: false, error: "Only Mark can change these settings." };
+  const days = [...new Set(s.calendar.openDays.filter((d) => d >= 0 && d <= 6))];
+  if (!days.length) return { ok: false, error: "Pick at least one open day." };
+  if (!(s.nudgeIntervalHours >= 12 && s.nudgeIntervalHours <= 96)) return { ok: false, error: "Follow-ups must be 12 to 96 hours apart." };
+  if (!(s.maxNudges >= 1 && s.maxNudges <= 10)) return { ok: false, error: "Escalate after 1 to 10 follow-ups." };
+  if (!(s.riskBusinessDays >= 0 && s.riskBusinessDays <= 10)) return { ok: false, error: "At-risk window must be 0 to 10 business days." };
+  const r = await saveSettings({ ...s, calendar: { openDays: days, holidayRule: s.calendar.holidayRule } }, me);
+  revalidatePath("/tasks/map");
+  return r ? { ok: false, error: r } : { ok: true };
+}

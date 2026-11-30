@@ -51,6 +51,10 @@ The bar under the pilot banner picks which Vesta environment the app calls. It d
 - `supabase/migrations/20261126164500_call_leads.sql`: copy of the existing table from homeloanagents-web, for reference. Already applied.
 - `supabase/migrations/20261127220000_loan_manager.sql`: **not applied yet.** Adds `loan_files` (one row per borrower across voice agent, portal and Vesta, with the consent ledger and TRID dates) and `events` (append-only audit log, blocked from update and delete). Apply it in the Supabase SQL editor when we start writing real events.
 
+## Loan tasks
+
+Every loan is tracked against the HomeLoanAgents task map (`lib/tasks/loan-task-map.json`: 255 tasks, 15 bots, 20 states), aligned to UFF's production Vesta stages. The engine lives in `lib/tasks/` (`engine.ts` for checklists, due dates, blocking, hard gates and nudges, and `calendar.ts` for general and specific business days). See [docs/LOAN_TASKS_SETUP.md](docs/LOAN_TASKS_SETUP.md) for setup and bot management. Tests: `npm test`.
+
 ## Security notes and next steps
 
 - v0 uses one shared password plus a picked name. Before showing real borrower files beyond voice-agent leads, switch to **Supabase Auth with per-user accounts and MFA**, and record each action in `events` under the signed-in person.

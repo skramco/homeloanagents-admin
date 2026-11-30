@@ -1,0 +1,82 @@
+"use client";
+
+import Link from "next/link";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { saveBotAction } from "@/app/(app)/task-actions";
+import type { BotSettings } from "@/lib/tasks/store";
+
+export type BotCard = {
+  id: string;
+  name: string;
+  owns: string;
+  supervisor: string;
+  taskCount: number;
+  open: number;
+  ready: number;
+  late: number;
+  needsHuman: number;
+  settings: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes"> & { updated_by: string | null; updated_at: string | null };
+};
+
+const AUTONOMY: { id: BotSettings["autonomy"]; label: string; note: string }[] = [
+  { id: "draft", label: "Draft only", note: "Prepares the work in Vesta or a draft; a person finishes it." },
+  { id: "act_with_review", label: "Act, a person spot-checks", note: "Does the work; humans review exceptions and samples." },
+  { id: "act", label: "Act on its own", note: "Only for tasks with no human sign-off." },
+];
+
+export function BotManager({ bots, canEdit, saved }: { bots: BotCard[]; canEdit: boolean; saved: boolean }) {
+  return (
+    <div className="grid-auto" style={{ ["--min" as string]: "330px" }}>
+      {bots.map((b) => <Card key={b.id} b={b} canEdit={canEdit && saved} />)}
+    </div>
+  );
+}
+
+function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
+  const router = useRouter();
+  const [s, setS] = useState(b.settings);
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<string | null>(null);
+  const dirty = JSON.stringify(s) !== JSON.stringify(b.settings);
+  const save = () => start(async () => {
+    const r = await saveBotAction(b.id, { enabled: s.enabled, autonomy: s.autonomy, sender_email: s.sender_email, notes: s.notes });
+    setMsg(r.ok ? "Saved." : r.error);
+    if (r.ok) router.refresh();
+  });
+  return (
+    <div className="card" style={{ gap: 8 }}>
+      <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <span style={{ fontWeight: 700, fontSize: 15 }}>{b.name} <span className="ai-tag" style={{ marginLeft: 6 }}>GROK</span></span>
+        <span className={s.enabled ? "pill ok" : "pill muted"}>{s.enabled ? AUTONOMY.find((a) => a.id === s.autonomy)?.label ?? "On" : "Off"}</span>
+      </div>
+      <span style={{ fontSize: 13, color: "var(--ink-700)" }}>{b.owns}</span>
+      <span className="small">Supervised by <strong>{b.supervisor}</strong></span>
+      <span className="small" style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <span><strong>{b.taskCount}</strong> task types</span>
+        <span><strong>{b.open}</strong> open</span>
+        <span><strong>{b.ready}</strong> ready now</span>
+        {b.late ? <span style={{ color: "#A3261B" }}><strong>{b.late}</strong> late</span> : null}
+        {b.needsHuman ? <span style={{ color: "#7A4A00" }}><strong>{b.needsHuman}</strong> need a person</span> : null}
+      </span>
+      <div className="stack" style={{ gap: 6 }}>
+        <label className="btn-row small" style={{ alignItems: "center" }}>
+          <input type="checkbox" checked={s.enabled} disabled={!canEdit} onChange={(e) => setS({ ...s, enabled: e.target.checked })} /> Switched on
+        </label>
+        <select className="input" disabled={!canEdit} value={s.autonomy} onChange={(e) => setS({ ...s, autonomy: e.target.value as BotSettings["autonomy"] })} aria-label="Autonomy">
+          {AUTONOMY.filter((a) => !(b.id === "lock_and_pricing" && a.id === "act")).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+        </select>
+        <span className="small muted">{AUTONOMY.find((a) => a.id === s.autonomy)?.note}</span>
+        <input className="input" disabled={!canEdit} placeholder="Sender address for vendors (optional), e.g. title@homeloanagents.com" value={s.sender_email ?? ""} onChange={(e) => setS({ ...s, sender_email: e.target.value })} />
+        {canEdit ? (
+          <div className="btn-row" style={{ alignItems: "center" }}>
+            <button type="button" className="btn primary" disabled={!dirty || pending} onClick={save}>Save</button>
+            {msg ? <span className="small">{msg}</span> : null}
+          </div>
+        ) : null}
+        {b.settings.updated_by ? <span className="small muted">Last changed by {b.settings.updated_by}</span> : null}
+      </div>
+      <Link href={`/tasks?tab=bots&bot=${b.id}`} className="small">See its queue</Link>
+    </div>
+  );
+}

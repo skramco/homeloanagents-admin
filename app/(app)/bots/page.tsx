@@ -4,6 +4,13 @@ import { grokConfigured } from "@/lib/grok";
 import { loadActivity, supabaseConfigured, type TaskStats } from "@/lib/reviews";
 import { sendingEnabled } from "@/lib/send";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { cookies } from "next/headers";
+import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
+import { BotManager, type BotCard } from "@/components/tasks/BotManager";
+import { CLEARED } from "@/lib/tasks/engine";
+import { BOTS as TASK_BOTS } from "@/lib/tasks/map";
+import { openItems, pipelineChecklists } from "@/lib/tasks/service";
+import { loadBotSettings } from "@/lib/tasks/store";
 
 /** Vesta webhook events received in the last 24 hours, or why we can't tell. */
 async function webhookCount(): Promise<{ count: number | null; note: string }> {
@@ -33,7 +40,25 @@ function TaskLine({ label, t }: { label: string; t?: TaskStats }) {
 }
 
 export default async function BotsPage() {
-  const [{ loans, liveCount, liveError }, activity, hooks] = await Promise.all([loadLoans(), loadActivity(), webhookCount()]);
+  const [{ loans, liveCount, liveError }, activity, hooks, botSettings, session] = await Promise.all([loadLoans(), loadActivity(), webhookCount(), loadBotSettings(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value)]);
+  const { byLoan, db } = await pipelineChecklists(loans);
+  const items = openItems(loans, byLoan);
+  const taskBots: BotCard[] = TASK_BOTS.map((b) => {
+    const mine = items.filter((i) => i.x.t.owner_bot === b.id && !CLEARED.includes(i.x.status));
+    const st = botSettings.get(b.id);
+    return {
+      id: b.id,
+      name: b.name,
+      owns: b.owns,
+      supervisor: b.human_supervisor,
+      taskCount: b.task_ids.length,
+      open: mine.length,
+      ready: mine.filter((i) => i.x.status === "ready").length,
+      late: mine.filter((i) => i.x.late).length,
+      needsHuman: mine.filter((i) => i.x.status === "needs_human").length,
+      settings: { enabled: st?.enabled ?? false, autonomy: st?.autonomy ?? "draft", sender_email: st?.sender_email ?? null, notes: st?.notes ?? null, updated_by: st?.updated_by ?? null, updated_at: st?.updated_at ?? null },
+    };
+  });
   const active = loans.filter((l) => l.source === "vesta" && l.stage < 8).length;
   const grok = grokConfigured();
   const bots = [
@@ -87,6 +112,15 @@ export default async function BotsPage() {
         <h1>Bots</h1>
         <span className="muted">Which bot does what, how much it sent, and how often people approve its work as written. At 95% over the last 50, a task can be made automatic.</span>
       </header>
+      <section className="stack" style={{ gap: 10 }}>
+        <div className="page-head">
+          <h2 style={{ fontSize: 18 }}>Loan bots · {TASK_BOTS.length}</h2>
+          <span className="small muted">From the HomeLoanAgents task map. Each bot owns its tasks on every loan and does the work in Vesta. Every bot starts off; switch one on when you&apos;re ready for it. Counts are open tasks across active loans.</span>
+        </div>
+        {!db.ok ? <div className="banner warn">Bot settings can&apos;t be saved yet: {db.why}</div> : null}
+        <BotManager bots={taskBots} canEdit={session?.name === "Mark" || session?.name === "Lorinn"} saved={db.ok} />
+      </section>
+      <h2 style={{ fontSize: 18 }}>Messaging bots</h2>
       <div className="grid-auto" style={{ ["--min" as string]: "320px" }}>
         {bots.map((b) => (
           <div key={b.name} className="card" style={{ gap: 8 }}>

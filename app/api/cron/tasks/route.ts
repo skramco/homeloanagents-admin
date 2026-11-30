@@ -1,0 +1,62 @@
+/**
+ * Hourly task sweep: for each active HLA loan, reads the full Vesta loan once, recomputes its
+ * checklist (due dates, blocking, reopened rolling windows, nudges due) and saves it, logging
+ * every change. Called by netlify/functions/task-sweep.mts with CRON_SECRET.
+ *
+ * Borrower follow-ups are not sent from here: they ride in the borrower's daily update, which a
+ * person approves in the Inbox.
+ */
+
+import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
+import { vestaFetch } from "@/lib/vesta/config";
+import { checklistForLoan } from "@/lib/tasks/service";
+import { tasksDb } from "@/lib/tasks/store";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+// Netlify functions stop after about 26 seconds, so each run takes a slice of the active loans
+// (rotating every hour) and stops starting new loans after 18 seconds.
+const PER_RUN = 24;
+const CONCURRENCY = 6;
+const BUDGET_MS = 18_000;
+
+function authorized(req: Request): boolean {
+  const secret = process.env.CRON_SECRET;
+  const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  if (!secret || given.length !== secret.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(secret));
+}
+
+export async function POST(req: Request) {
+  if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const db = await tasksDb();
+  if (!db.ok) return NextResponse.json({ ok: false, error: db.why }, { status: 503 });
+  const env = process.env.VESTA_WEBHOOK_ENV === "prod" ? "prod" : "beta";
+  const pipe = await loadVestaPipelineFor(env);
+  if (pipe.error) return NextResponse.json({ ok: false, error: pipe.error }, { status: 502 });
+  const all = pipe.loans.filter((l) => l.source === "vesta" && l.stage < 8);
+  const start = all.length > PER_RUN ? (new Date().getUTCHours() * PER_RUN) % all.length : 0;
+  const active = [...all.slice(start), ...all.slice(0, start)].slice(0, PER_RUN);
+  const results: { loan: string; ok: boolean; late?: number; error?: string }[] = [];
+  const began = Date.now();
+  let next = 0;
+  const one = async (loan: (typeof active)[number]) => {
+    try {
+      const res = await vestaFetch(`/loans/${encodeURIComponent(loan.id.replace(/^v-/, ""))}`, { signal: AbortSignal.timeout(15_000) }, env);
+      const vLoan = res.ok ? ((await res.json()) as Record<string, unknown>) : null;
+      const r = await checklistForLoan(loan, vLoan, { env, actor: "sweep" });
+      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, error: r.saveError ?? (res.ok ? undefined : `Vesta ${res.status}`) });
+    } catch (e) {
+      results.push({ loan: loan.id, ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (next < active.length && Date.now() - began < BUDGET_MS) await one(active[next++]);
+    }),
+  );
+  return NextResponse.json({ ok: true, env, active: all.length, swept: results.length, results });
+}

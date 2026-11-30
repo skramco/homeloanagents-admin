@@ -9,17 +9,19 @@ import type { LoanTimeline } from "@/lib/timeline";
 import { Timeline } from "./LoanTimeline";
 import { VestaDetails } from "./VestaDetails";
 import type { VestaLoanDetail } from "@/lib/vesta/loan";
+import { LoanTasks, type LoanTasksProps } from "./tasks/LoanTasks";
 
-type Tab = "timeline" | "vesta" | "overview";
+type Tab = "tasks" | "timeline" | "vesta" | "overview";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "tasks", label: "Tasks" },
   { id: "timeline", label: "Bots & timeline" },
   { id: "vesta", label: "Vesta details" },
   { id: "overview", label: "Status & conditions" },
 ];
 
-export function LoanFile({ loan: l, vesta, timeline }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline }) {
-  const [tab, setTab] = useState<Tab>("timeline");
-  const tabs = vesta ? TABS : TABS.filter((t) => t.id !== "vesta");
+export function LoanFile({ loan: l, vesta, timeline, tasks }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null }) {
+  const [tab, setTab] = useState<Tab>(tasks ? "tasks" : "timeline");
+  const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "tasks" || tasks));
   const consents = [
     { label: "AI disclosure", ok: l.consent.aiDisclosure },
     { label: "TCPA consent (calls + texts)", ok: l.consent.tcpa },
@@ -82,6 +84,7 @@ export function LoanFile({ loan: l, vesta, timeline }: { loan: Loan; vesta?: Ves
             ))}
           </div>
 
+          {tab === "tasks" && tasks ? <LoanTasks {...tasks} /> : null}
           {tab === "vesta" && vesta ? <VestaDetails d={vesta} /> : null}
 
           {tab === "overview" ? (
