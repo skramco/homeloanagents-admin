@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import type { Alert, ChecklistSummary, ComputedTask, DoneBy, DoneVia, KeyDate, TaskStatus } from "@/lib/tasks/engine";
+import type { Alert, ChecklistSummary, ComputedTask, ConfirmQuestion, DoneBy, DoneVia, KeyDate, TaskStatus } from "@/lib/tasks/engine";
 import { CLEARED, STATUS_LABEL, VIA_LABEL, dueText } from "@/lib/tasks/engine";
 import type { LoanFacts } from "@/lib/tasks/facts";
 import { DATE_LABELS, FACT_LABELS } from "@/lib/tasks/facts";
@@ -41,7 +41,7 @@ export type LoanTasksProps = {
   tasks: ComputedTask[];
   keyDates: KeyDate[];
   alerts: Alert[];
-  toConfirm: { fact: string; label: string; tasks: string[] }[];
+  toConfirm: ConfirmQuestion[];
   summary: ChecklistSummary;
   facts: LoanFacts;
   stages: StageProgress[];
@@ -477,11 +477,15 @@ function FactsPanel({ loanRef, facts, toConfirm }: { loanRef: string; facts: Loa
           </select>
         </label>
         <span className="small">State <strong>{facts.state ?? "unknown"}</strong></span>
+        {facts.county ? <span className="small">County <strong>{facts.county}</strong></span> : null}
         {basicsMissing ? <span className="small" style={{ color: "#7A4A00" }}>Fill these in so the right tasks apply.</span> : null}
       </div>
       {shown.map((c) => (
         <div key={c.fact} className="confirm-line">
-          <span className="small"><strong>{c.label}</strong> <span className="muted">Decides {c.tasks.join(", ")}</span></span>
+          <span className="small">
+            <strong>{c.label}</strong>{" "}
+            <span className="muted" title={c.taskNames.join("\n")} style={{ textDecoration: "underline dotted", cursor: "help" }}>{c.effect}</span>
+          </span>
           {c.fact === "loan_type" ? null : (
             <span className="btn-row" style={{ gap: 6 }}>
               <button type="button" className="chip sm" disabled={pending} onClick={() => run(() => setLoanFact(loanRef, `flag:${c.fact}`, true))}>Yes</button>

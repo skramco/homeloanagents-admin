@@ -212,8 +212,19 @@ export type Checklist = {
   keyDates: KeyDate[];
   alerts: Alert[];
   /** Facts that would settle which tasks apply, with the tasks waiting on each. */
-  toConfirm: { fact: string; label: string; tasks: string[] }[];
+  toConfirm: ConfirmQuestion[];
   summary: ChecklistSummary;
+};
+
+/** A yes/no question about the loan, and what a yes adds, in plain words. */
+export type ConfirmQuestion = {
+  fact: string;
+  label: string;
+  tasks: string[];
+  /** "Adds 3 Illinois tasks" */
+  effect: string;
+  /** Each task the answer decides, for the hover text. */
+  taskNames: string[];
 };
 
 export type ChecklistSummary = {
@@ -698,7 +709,13 @@ export function buildChecklist(facts: LoanFacts, savedRows: TaskRow[] = [], sett
 
   const toConfirmMap = new Map<string, string[]>();
   for (const x of shown) if (x.applies === "confirm" && x.status !== "not_applicable") for (const k of x.confirm) toConfirmMap.set(k, [...(toConfirmMap.get(k) ?? []), x.t.id]);
-  const toConfirm = [...toConfirmMap.entries()].map(([fact, ids]) => ({ fact, label: fact === "loan_type" ? "What kind of loan is this?" : FACT_LABELS[fact] ?? fact.replace(/_/g, " "), tasks: ids }));
+  const toConfirm = [...toConfirmMap.entries()].map(([fact, ids]): ConfirmQuestion => ({
+    fact,
+    label: fact === "loan_type" ? "What kind of loan is this?" : FACT_LABELS[fact] ?? fact.replace(/_/g, " "),
+    tasks: ids,
+    effect: confirmEffect(fact, ids),
+    taskNames: ids.map((id) => `${id}: ${TEMPLATE_BY_ID.get(id)?.task ?? ""}`),
+  }));
 
   const keyDates = regulatoryDates(c, fund, byId);
   const alerts = loanAlerts(c, fund);
@@ -816,6 +833,16 @@ function loanAlerts(c: Ctx, fund: ReturnType<typeof projectedFunding>): Alert[] 
 }
 
 // ── helpers for people and pages ──
+
+/** "If yes, adds 3 Illinois tasks": what answering the question changes, without task IDs. */
+export function confirmEffect(fact: string, ids: string[]): string {
+  const states = new Set(ids.map((id) => TEMPLATE_BY_ID.get(id)?.states).flatMap((s) => (s && s !== "ALL" && s.length === 1 ? [s[0]] : s === "ALL" ? ["ALL"] : ["MANY"])));
+  const only = states.size === 1 ? [...states][0] : null;
+  const place = only && only !== "ALL" && only !== "MANY" ? `${STATE_BY_CODE.get(only)?.name ?? only} ` : "";
+  const n = ids.length;
+  if (fact === "loan_type") return `Decides which of ${n} task${n === 1 ? "" : "s"} apply`;
+  return `If yes, adds ${n === 1 ? "1" : n} ${place}task${n === 1 ? "" : "s"}`;
+}
 
 /** Why this task can't be marked done yet (by a person or a bot), or null when it can. */
 export function completionBlocker(x: ComputedTask): string | null {
