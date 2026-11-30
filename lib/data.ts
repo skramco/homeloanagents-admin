@@ -6,6 +6,7 @@ import type { VestaEnv } from "./vesta/config";
 import type { Loan } from "./types";
 import { loadVestaPipeline, type VestaPipelineResult } from "./vesta/pipeline";
 import { getSupabaseAdmin, type CallLeadRow } from "./supabase/admin";
+import { loadHidden, type HiddenItems } from "./archive";
 
 export function supabaseConfigured(): boolean {
   return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -60,19 +61,42 @@ export type LoadedLoans = {
   vesta: VestaPipelineResult;
 };
 
+const LEAD_COLUMNS = "id, call_id, phone, email, name, transcript, summary, recap_sent_at, created_at";
+
+/** Voice-agent leads, newest first, without the ones a person archived or deleted. */
 async function loadCallLeads(): Promise<{ loans: Loan[]; error: string | null }> {
   if (!supabaseConfigured()) return { loans: [], error: null };
   try {
-    const { data, error } = await getSupabaseAdmin()
-      .from("call_leads")
-      .select("id, call_id, phone, email, name, transcript, summary, recap_sent_at, created_at")
-      .order("created_at", { ascending: false })
-      .limit(100);
+    const [{ data, error }, hidden] = await Promise.all([
+      getSupabaseAdmin().from("call_leads").select(LEAD_COLUMNS).order("created_at", { ascending: false }).limit(300),
+      loadHidden("lead"),
+    ]);
     if (error) throw error;
-    return { loans: (data ?? []).map((r) => callLeadToLoan(r as CallLeadRow)), error: null };
+    const rows = ((data ?? []) as CallLeadRow[]).filter((r) => !hidden.rows.has(r.id)).slice(0, 100);
+    return { loans: rows.map(callLeadToLoan), error: null };
   } catch (err) {
     return { loans: [], error: err instanceof Error ? err.message : "Unknown error" };
   }
+}
+
+export type ManagedLead = { row: CallLeadRow; archivedBy?: string; archivedAt?: string };
+
+/** For the Leads page: active leads, and archived ones with who archived them. Deleted ones are never listed. */
+export async function loadLeadsForManager(): Promise<{ active: ManagedLead[]; archived: ManagedLead[]; hidden: HiddenItems; error: string | null }> {
+  const hidden = await loadHidden("lead");
+  if (!supabaseConfigured()) return { active: [], archived: [], hidden, error: "Supabase isn't set up for the admin app." };
+  const db = getSupabaseAdmin();
+  const archivedIds = Array.from(hidden.rows.values()).filter((r) => r.state === "archived").map((r) => r.item_id).slice(0, 500);
+  const [recent, arch] = await Promise.all([
+    db.from("call_leads").select(LEAD_COLUMNS).order("created_at", { ascending: false }).limit(500),
+    archivedIds.length ? db.from("call_leads").select(LEAD_COLUMNS).in("id", archivedIds) : Promise.resolve({ data: [], error: null }),
+  ]);
+  const error = recent.error?.message ?? arch.error?.message ?? null;
+  const active = ((recent.data ?? []) as CallLeadRow[]).filter((r) => !hidden.rows.has(r.id)).map((row) => ({ row }));
+  const archived = ((arch.data ?? []) as CallLeadRow[])
+    .map((row) => ({ row, archivedBy: hidden.rows.get(row.id)?.updated_by, archivedAt: hidden.rows.get(row.id)?.updated_at }))
+    .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+  return { active, archived, hidden, error };
 }
 
 /** Real voice-agent leads (newest first), then real loan files from the Vesta pipeline view. */

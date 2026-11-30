@@ -7,6 +7,22 @@ import { retrySend, submitReview, writeWithGrokNow } from "@/app/(app)/review-ac
 import type { SavedReviews } from "@/lib/reviews";
 import type { Draft, DraftResult, TaskType } from "@/lib/drafts";
 import { useWorkspace, type ReviewOutcome, type ReviewTally } from "./Workspace";
+import { BulkBar, DeleteConfirm, useArchive } from "./ArchiveList";
+import type { ArchiveAction } from "@/lib/archive";
+import type { ArchiveItem } from "@/app/(app)/archive-actions";
+
+/** What's kept about an inbox question when it's archived, so the Archived list can show it later. */
+export function questionItem(d: Draft): ArchiveItem {
+  const i = d.inbound;
+  const label = i ? `${i.from}: ${i.subject || i.text.slice(0, 80)}` : d.to ?? d.id;
+  return {
+    id: d.id,
+    label: label.slice(0, 300),
+    snapshot: i ? { channel: i.channel, from: i.from, at: i.at, subject: i.subject ?? null, text: i.text.slice(0, 4000), match: i.match, loanId: d.loanId || null } : null,
+  };
+}
+
+type Pick = { picked: boolean; onPick: () => void; onArchive: () => void; onDelete: () => void; busy: boolean };
 
 /** What the server says about sending, for the banner and the footer preview. */
 export type SendInfo = { enabled: boolean; footer: string | null; smsFooter: string; testOnly: boolean; grok: boolean };
@@ -39,7 +55,7 @@ function Readiness({ type, t }: { type: string; t?: ReviewTally }) {
 
 const canWrite = (d: Draft) => d.monitor !== "blocked" && d.writtenBy !== "grok";
 
-function DraftCard({ d, loanName, send, saved, writing, onWrite }: { d: Draft; loanName: string; send: SendInfo; saved: boolean; writing: boolean; onWrite: () => void }) {
+function DraftCard({ d, loanName, send, saved, writing, onWrite, pick }: { d: Draft; loanName: string; send: SendInfo; saved: boolean; writing: boolean; onWrite: () => void; pick?: Pick }) {
   const ws = useWorkspace();
   const [text, setText] = useState(d.body);
   const [editing, setEditing] = useState(false);
@@ -73,6 +89,7 @@ function DraftCard({ d, loanName, send, saved, writing, onWrite }: { d: Draft; l
     <div className={mine ? "card mine" : "card"}>
       <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
         <span className="small muted">
+          {pick ? <input type="checkbox" aria-label="Select this question" checked={pick.picked} onChange={pick.onPick} style={{ marginRight: 8, verticalAlign: "middle" }} /> : null}
           <span className="pill info" style={{ marginRight: 6 }}>{d.taskType}</span>
           <span className="bot-name">{d.bot}</span>
           {d.writtenBy === "grok" ? <span className="pill info" style={{ marginLeft: 6 }}>Written by Grok</span> : null}
@@ -136,6 +153,12 @@ function DraftCard({ d, loanName, send, saved, writing, onWrite }: { d: Draft; l
           ) : null}
           <button type="button" className="btn" onClick={() => setEditing((e) => !e)}>{editing ? "Done editing" : "Edit"}</button>
           <button type="button" className="btn" onClick={() => setRejecting(true)}>Reject</button>
+          {pick ? (
+            <>
+              <button type="button" className="btn" disabled={pick.busy || pending} onClick={pick.onArchive} title="Hide it from the inbox. Restore it any time from Archived.">Archive</button>
+              <button type="button" className="btn" disabled={pick.busy || pending} onClick={pick.onDelete}>Delete…</button>
+            </>
+          ) : null}
         </div>
       )}
     </div>
@@ -210,6 +233,8 @@ type QueueProps = {
   /** Tabs under the heading. */
   nav?: React.ReactNode;
   empty?: string;
+  /** Lets a person archive or delete inbox questions, one at a time or in bulk. */
+  archivable?: boolean;
 };
 
 export function DraftQueue({
@@ -223,7 +248,17 @@ export function DraftQueue({
   status,
   nav,
   empty = "Nothing waiting for review.",
+  archivable = false,
 }: QueueProps) {
+  const archive = useArchive("question");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState<Draft[] | null>(null);
+  const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const archiveAct = (action: ArchiveAction, list: Draft[]) => {
+    if (!list.length) return;
+    if (action === "delete") return setConfirming(list);
+    archive.run(action, list.map(questionItem), () => setPicked(new Set()));
+  };
   const ws = useWorkspace();
   const [type, setType] = useState<TaskType | "all">("all");
   // Drafts Grok wrote on request during this visit, by id. Page loads only show cached ones.
@@ -320,9 +355,39 @@ export function DraftQueue({
           <span className="small muted">Drafts start from the template. Grok rewrites them only when you ask, and keeps its wording for the day.</span>
         </div>
       ) : null}
+      {archivable && open.length ? (
+        <BulkBar
+          kind="question"
+          mode="active"
+          total={open.length}
+          selected={open.filter((d) => picked.has(d.id)).length}
+          pending={archive.pending}
+          onSelectAll={() => setPicked(new Set(open.map((d) => d.id)))}
+          onClear={() => setPicked(new Set())}
+          onAction={(a) => archiveAct(a, open.filter((d) => picked.has(d.id)))}
+        />
+      ) : null}
+      {confirming ? (
+        <DeleteConfirm
+          count={confirming.length}
+          kind="question"
+          pending={archive.pending}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => archive.run("delete", confirming.map(questionItem), () => { setConfirming(null); setPicked(new Set()); })}
+        />
+      ) : null}
       {open.length === 0 ? <div className="card ghost"><span className="muted">{empty}</span></div> : null}
       {open.map((d) => (
-        <DraftCard key={`${d.id}:${d.writtenBy}`} d={d} loanName={loanNames[d.loanId] ?? "Loan"} send={send} saved={saved.available} writing={Boolean(writing[d.id])} onWrite={() => void write([d])} />
+        <DraftCard
+          key={`${d.id}:${d.writtenBy}`}
+          d={d}
+          loanName={loanNames[d.loanId] ?? "Loan"}
+          send={send}
+          saved={saved.available}
+          writing={Boolean(writing[d.id])}
+          onWrite={() => void write([d])}
+          pick={archivable ? { picked: picked.has(d.id), onPick: () => togglePick(d.id), onArchive: () => archiveAct("archive", [d]), onDelete: () => archiveAct("delete", [d]), busy: archive.pending } : undefined}
+        />
       ))}
     </div>
   );

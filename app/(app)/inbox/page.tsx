@@ -5,6 +5,22 @@ import { buildDrafts } from "@/lib/drafts";
 import { loadSavedReviews } from "@/lib/reviews";
 import { sendInfo } from "@/lib/send";
 import { loadSupportInbox } from "@/lib/support/inbox";
+import { ArchiveList, type ListItem } from "@/components/ArchiveList";
+import { archivedOnly, loadHidden, type ArchivedRow } from "@/lib/archive";
+
+function archivedQuestion(r: ArchivedRow): ListItem {
+  const s = (r.snapshot ?? {}) as { channel?: string; from?: string; at?: string; subject?: string | null; text?: string; match?: string };
+  const text = s.text ? (s.text.length > 200 ? `${s.text.slice(0, 200)}…` : s.text) : "";
+  return {
+    id: r.item_id,
+    label: r.label,
+    title: s.from ? `${s.channel ?? "Message"} from ${s.from}` : r.label ?? "Question",
+    sub: [s.subject, text].filter(Boolean).join(" · "),
+    at: s.at,
+    archivedBy: r.updated_by,
+    archivedAt: r.updated_at,
+  };
+}
 
 type Tab = "send" | "questions" | "sent";
 const TABS: { key: Tab; label: string; note: string }[] = [
@@ -13,8 +29,9 @@ const TABS: { key: Tab; label: string; note: string }[] = [
   { key: "sent", label: "Sent", note: "Everything a person approved or rejected, newest first, with what happened when it was sent." },
 ];
 
-export default async function InboxPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const tab: Tab = ((await searchParams).tab as Tab) ?? "send";
+export default async function InboxPage({ searchParams }: { searchParams: Promise<{ tab?: string; view?: string }> }) {
+  const params = await searchParams;
+  const tab: Tab = (params.tab as Tab) ?? "send";
   const active = TABS.find((t) => t.key === tab) ?? TABS[0];
   const nav = (
     <div className="btn-row" aria-label="Inbox sections">
@@ -45,7 +62,28 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   }
 
   if (active.key === "questions") {
-    const result = await loadSupportInbox(loans);
+    const [result, hidden] = await Promise.all([loadSupportInbox(loans), loadHidden("question")]);
+    const archived = archivedOnly(hidden);
+    const views = (
+      <div className="btn-row" aria-label="Question views">
+        <Link href="/inbox?tab=questions" className="chip sm" aria-pressed={params.view !== "archived"}>Open</Link>
+        <Link href="/inbox?tab=questions&view=archived" className="chip sm" aria-pressed={params.view === "archived"}>Archived <strong>{archived.length}</strong></Link>
+        {!hidden.available && hidden.problem ? <span className="small muted">Archiving isn&rsquo;t available yet. {hidden.problem}</span> : null}
+      </div>
+    );
+    if (params.view === "archived") {
+      return (
+        <div className="stack">
+          <header className="page-head">
+            <h1>Inbox</h1>
+            <span className="muted">Questions someone archived. Restore one to put it back in the inbox (if it&rsquo;s from the last 7 days). Delete hides it for good; the email or text stays in the support mailbox.</span>
+          </header>
+          {nav}
+          {views}
+          <ArchiveList kind="question" mode="archived" items={archived.map(archivedQuestion)} empty="No archived questions." />
+        </div>
+      );
+    }
     const saved = await loadSavedReviews(result.drafts.map((d) => d.id));
     const status = (
       <div className="card" style={{ gap: 6 }}>
@@ -63,7 +101,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       </div>
     );
     return (
-      <DraftQueue result={result} saved={saved} send={sendInfo()} loanNames={loanNames} title="Inbox" intro={active.note} nav={nav} readiness={["Support reply"]} status={status} empty="No borrower questions waiting." />
+      <DraftQueue result={result} saved={saved} send={sendInfo()} loanNames={loanNames} title="Inbox" intro={active.note} nav={<>{nav}{views}</>} readiness={["Support reply"]} status={status} empty="No borrower questions waiting." archivable={hidden.available} />
     );
   }
 
