@@ -3,11 +3,15 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
-import { buildChecklist, MANUAL_STATUSES, signoffRoles, type TaskSettings, type TaskStatus } from "@/lib/tasks/engine";
+import { buildChecklist, completionBlocker, MANUAL_STATUSES, signoffRoles, type TaskSettings, type TaskStatus } from "@/lib/tasks/engine";
 import { applyOverrides, emptyFacts, type DateKey, type FactOverrides } from "@/lib/tasks/facts";
 import { BOTS, TEMPLATE_BY_ID, type LoanType } from "@/lib/tasks/map";
 import { NA_APPROVERS, OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
+import { isVestaUserId } from "@/lib/tasks/bot-vesta";
+import { approveAndRun, proposeOne, rejectPlan } from "@/lib/tasks/plans";
+import { currentVestaEnv } from "@/lib/vesta/config";
 import {
+  loadBotSettings,
   loadLoanTaskState,
   loadSettings,
   recordNudges,
@@ -40,23 +44,24 @@ const done = (loanRef: string, r: string | null, note?: string): ActionResult =>
   return { ok: true, note };
 };
 
-export async function markTaskDone(loanRef: string, templateId: string, evidence: string): Promise<ActionResult> {
+export async function markTaskDone(loanRef: string, templateId: string, evidence: string, via: "vesta_ui" | "outside_vesta" = "vesta_ui"): Promise<ActionResult> {
   const me = await who();
   if (!me) return { ok: false, error: "Your session ended. Sign in again." };
   const t = TEMPLATE_BY_ID.get(templateId);
   if (!t) return { ok: false, error: "Unknown task." };
+  if (via !== "vesta_ui" && via !== "outside_vesta") return { ok: false, error: "Say where the work was done." };
   const { checklist } = await current(loanRef);
   const x = checklist.byId.get(templateId);
   if (!x) return { ok: false, error: "This task isn't on this loan's checklist." };
-  if (x.blockedBy.length) return { ok: false, error: `Finish ${x.blockedBy.join(", ")} first.` };
-  // Hard gates: a later step can't be marked done while an upstream hard gate is open.
-  if (x.openGatesUpstream.length) return { ok: false, error: `Hard gate${x.openGatesUpstream.length > 1 ? "s" : ""} ${x.openGatesUpstream.join(", ")} must be done first.` };
+  const blocker = completionBlocker(x);
+  if (blocker) return { ok: false, error: blocker };
   if (!evidence.trim()) return { ok: false, error: `Add the evidence: ${t.output}.` };
+  // Who did the work is kept apart from who signs off: marking it done isn't a sign-off.
   const r = await recordTask(
     loanRef,
     templateId,
-    { manual_status: "done", completed_at: new Date().toISOString(), completed_by: me, evidence_ref: evidence.trim(), reopened_reason: null },
-    { kind: "status", actor: me, detail: { to: "done", evidence: evidence.trim() } },
+    { manual_status: "done", completed_at: new Date().toISOString(), completed_by: me, completed_by_kind: "person", completed_via: via, acting_vesta_user: null, evidence_ref: evidence.trim(), reopened_reason: null },
+    { kind: "status", actor: me, detail: { to: "done", evidence: evidence.trim(), done_by: "person", via } },
   );
   return done(loanRef, r, x.needsSignoff ? `Saved. It still needs sign-off from: ${signoffRoles(t).join(" or ")}.` : undefined);
 }
@@ -167,7 +172,7 @@ export async function seedTaskMapAction(): Promise<ActionResult> {
   return r.ok ? { ok: true, note: r.message } : { ok: false, error: r.message };
 }
 
-export async function saveBotAction(id: string, patch: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes">): Promise<ActionResult> {
+export async function saveBotAction(id: string, patch: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes" | "vesta_user_id" | "vesta_user_name">): Promise<ActionResult> {
   const me = await who();
   if (!me) return { ok: false, error: "Your session ended. Sign in again." };
   if (me !== "Mark" && me !== "Lorinn") return { ok: false, error: "Only Mark or Lorinn can change a bot." };
@@ -175,7 +180,11 @@ export async function saveBotAction(id: string, patch: Pick<BotSettings, "enable
   if (!["off", "draft", "act_with_review", "act"].includes(patch.autonomy)) return { ok: false, error: "Unknown autonomy level." };
   if (patch.sender_email && !/^[^@\s]+@homeloanagents\.com$/i.test(patch.sender_email.trim())) return { ok: false, error: "Use an @homeloanagents.com address." };
   if (id === "lock_and_pricing" && patch.autonomy === "act") return { ok: false, error: "Lock & Pricing always needs Mark: it can't act on its own." };
-  const r = await saveBotSettings(id, { ...patch, sender_email: patch.sender_email?.trim() || null }, me);
+  const vestaUser = patch.vesta_user_id?.trim() || null;
+  if (vestaUser && !isVestaUserId(vestaUser)) return { ok: false, error: "The Vesta user ID is a GUID, like 6db9be88-0160-4a4b-8910-b0a14944f7ae." };
+  if ((patch.autonomy === "act" || patch.autonomy === "act_with_review") && patch.enabled && !vestaUser) return { ok: false, error: "Give the bot a Vesta user to act as before it can act in Vesta." };
+  const fields = { enabled: patch.enabled, autonomy: patch.autonomy, sender_email: patch.sender_email?.trim() || null, notes: patch.notes, ...(vestaUser || patch.vesta_user_id !== undefined ? { vesta_user_id: vestaUser, vesta_user_name: patch.vesta_user_name?.trim() || null } : {}) };
+  const r = await saveBotSettings(id, fields, me);
   revalidatePath("/bots");
   return r ? { ok: false, error: r } : { ok: true };
 }
@@ -192,4 +201,33 @@ export async function saveTaskSettingsAction(s: TaskSettings): Promise<ActionRes
   const r = await saveSettings({ ...s, calendar: { openDays: days, holidayRule: s.calendar.holidayRule } }, me);
   revalidatePath("/tasks/map");
   return r ? { ok: false, error: r } : { ok: true };
+}
+
+// ── bot plans: the bot says what it will do in Vesta, a person OKs it, the bot does it ──
+
+export async function proposePlanAction(loanRef: string, templateId: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const t = TEMPLATE_BY_ID.get(templateId);
+  if (!t) return { ok: false, error: "Unknown task." };
+  const [{ checklist }, bots, env] = await Promise.all([current(loanRef), loadBotSettings(), currentVestaEnv()]);
+  const x = checklist.byId.get(templateId);
+  if (!x) return { ok: false, error: "This task isn't on this loan's checklist." };
+  const r = await proposeOne(loanRef, env, x, bots.get(t.owner_bot), me);
+  revalidatePath("/inbox");
+  return done(loanRef, r, "The bot wrote its plan. Review it in Inbox, Bot plans.");
+}
+
+export async function decidePlanAction(id: string, decision: "approve" | "reject", reason = ""): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (decision === "reject") {
+    const r = await rejectPlan(id, me, reason.trim());
+    revalidatePath("/inbox");
+    return r ? { ok: false, error: r } : { ok: true, note: "Rejected. The bot won't do it." };
+  }
+  const bots = await loadBotSettings();
+  const r = await approveAndRun({ id, person: me, bots, checklist: async (loanRef) => (await current(loanRef)).checklist });
+  revalidatePath("/inbox");
+  return r.ok ? { ok: true, note: r.message } : { ok: false, error: r.message };
 }

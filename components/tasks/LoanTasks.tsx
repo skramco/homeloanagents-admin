@@ -2,18 +2,19 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import type { Alert, ChecklistSummary, ComputedTask, KeyDate, TaskStatus } from "@/lib/tasks/engine";
-import { CLEARED, STATUS_LABEL, dueText } from "@/lib/tasks/engine";
+import type { Alert, ChecklistSummary, ComputedTask, DoneBy, DoneVia, KeyDate, TaskStatus } from "@/lib/tasks/engine";
+import { CLEARED, STATUS_LABEL, VIA_LABEL, dueText } from "@/lib/tasks/engine";
 import type { LoanFacts } from "@/lib/tasks/facts";
 import { DATE_LABELS, FACT_LABELS } from "@/lib/tasks/facts";
 import { BOT_BY_ID, GATE_LABEL, LOAN_TYPE_LABEL, PHASES, ROLE_LABEL, SOURCE_BY_ID } from "@/lib/tasks/map";
 import type { StageProgress } from "@/lib/tasks/stages";
 import type { TaskEvent } from "@/lib/tasks/store";
-import { vestaActionFor } from "@/lib/tasks/vesta-actions";
+import { PLANNABLE_TASKS, vestaActionFor } from "@/lib/tasks/vesta-actions";
 import {
   logNudge,
   markNotApplicable,
   markTaskDone,
+  proposePlanAction,
   setLoanFact,
   setTaskStatus,
   signOffTask,
@@ -248,7 +249,10 @@ export function LoanTasks(p: LoanTasksProps) {
 
 function describe(e: TaskEvent): string {
   const d = e.detail as Record<string, unknown>;
-  if (e.kind === "status") return `${d.from ? `${d.from} → ` : ""}${d.to}${d.note ? ` (${d.note})` : ""}${d.evidence ? ` · ${d.evidence}` : ""}`;
+  const via = typeof d.via === "string" && d.via in VIA_LABEL ? ` ${VIA_LABEL[d.via as DoneVia]}` : "";
+  const as = d.acting_as_vesta_user ? ` as Vesta user ${d.acting_as_name ? `${d.acting_as_name} (${d.acting_as_vesta_user})` : d.acting_as_vesta_user}` : "";
+  if (e.kind === "status") return `${d.from ? `${d.from} → ` : ""}${d.to}${via}${as}${d.note ? ` (${d.note})` : ""}${d.evidence ? ` · ${d.evidence}` : ""}`;
+  if (e.kind === "vesta_api") return `${d.method} ${d.path}${as}: ${d.status ?? "not sent"}${d.error ? ` (${String(d.error).slice(0, 120)})` : ""}`;
   if (e.kind === "recompute") {
     if (d.due_from) return `due ${d.due_from} → ${d.due_to}`;
     const ch = d.changed as Record<string, { from: string | null; to: string | null }> | undefined;
@@ -316,10 +320,19 @@ function useAct() {
   return { pending, msg, run };
 }
 
+/** "Credit bot, through the Vesta API as Jane Smith (guid) · Dec 2, 3:10 PM", kept apart from the sign-off. */
+function doneByText(d: DoneBy, at: string | null): string {
+  const who = d.kind === "bot" ? `${d.who} bot` : d.kind === "vesta" ? "Vesta" : d.who;
+  const how = d.via ? `, ${VIA_LABEL[d.via]}` : "";
+  const as = d.actingAs ? ` as Vesta user ${d.actingAs}` : "";
+  return `${who}${how}${as}${at ? ` · ${fmtTime(at)}` : ""}`;
+}
+
 function TaskDetail({ x, loanRef, events, canWrite, jump }: { x: ComputedTask; loanRef: string; events: TaskEvent[]; canWrite: boolean; jump: (id: string) => void }) {
   const t = x.t;
   const { pending, msg, run } = useAct();
   const [evidence, setEvidence] = useState("");
+  const [via, setVia] = useState<"vesta_ui" | "outside_vesta">("vesta_ui");
   const [reason, setReason] = useState("");
   const [signer, setSigner] = useState("");
   const action = vestaActionFor(t.id, t.owner_bot);
@@ -341,7 +354,12 @@ function TaskDetail({ x, loanRef, events, canWrite, jump }: { x: ComputedTask; l
         {t.nudge !== "no" ? <Fact k="Follow-up" v={`${t.nudge === "yes" ? "Needed" : "Sometimes"}${t.nudge_detail ? `: ${t.nudge_detail}` : ""}${x.nudge ? ` · ${x.nudge.count} sent${x.nudge.last ? `, last ${fmtTime(x.nudge.last)}` : ""}${x.nudge.next ? `, next ${fmtTime(x.nudge.next)}` : ""}` : ""}`} /> : null}
         {x.nudge?.escalate ? <Fact k="Escalated" v={`To the MLO: ${x.nudge.why}`} /> : null}
         {x.evidence ? <Fact k="Evidence" v={`${DATE_LABELS[x.evidence.label as keyof typeof DATE_LABELS] ?? x.evidence.label}: ${fmt(x.evidence.date)} (${x.evidence.source})`} /> : x.row.evidence_ref ? <Fact k="Evidence" v={x.row.evidence_ref} /> : null}
-        {x.row.signoffs.length ? <Fact k="Signed off" v={x.row.signoffs.map((s) => `${s.by}${s.name ? ` for ${s.name}` : ""} (${s.role}) ${fmtTime(s.at)}`).join("; ")} /> : null}
+        {x.doneBy ? <Fact k="Work done by" v={doneByText(x.doneBy, x.completedAt)} /> : null}
+        {x.needsSignoff ? (
+          <Fact k="Signed off by" v={x.row.signoffs.length ? x.row.signoffs.map((s) => `${s.by}${s.name ? ` for ${s.name}` : ""} (${ROLE_LABEL[s.role] ?? s.role}) ${fmtTime(s.at)}`).join("; ") : x.signedOff ? "Recorded in Vesta" : "Not yet"} />
+        ) : x.row.signoffs.length ? (
+          <Fact k="Signed off by" v={x.row.signoffs.map((s) => `${s.by}${s.name ? ` for ${s.name}` : ""} (${ROLE_LABEL[s.role] ?? s.role}) ${fmtTime(s.at)}`).join("; ")} />
+        ) : null}
         {x.row.waived_reason ? <Fact k="Waived" v={`${x.row.waived_reason} (${x.row.waived_by})`} /> : null}
         {t.sources.length ? (
           <div className="fact">
@@ -368,7 +386,17 @@ function TaskDetail({ x, loanRef, events, canWrite, jump }: { x: ComputedTask; l
           {open && x.status !== "needs_human" ? (
             <div className="btn-row" style={{ alignItems: "center" }}>
               <input className="input" placeholder={`Evidence: ${t.output}`} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
-              <button type="button" className="btn primary" disabled={pending || x.blockedBy.length > 0 || x.openGatesUpstream.length > 0} onClick={() => run(() => markTaskDone(loanRef, t.id, evidence))}>Mark done</button>
+              <select className="input" style={{ maxWidth: 170 }} value={via} onChange={(e) => setVia(e.target.value as typeof via)} aria-label="Where the work was done">
+                <option value="vesta_ui">Done in Vesta</option>
+                <option value="outside_vesta">Done outside Vesta</option>
+              </select>
+              <button type="button" className="btn primary" disabled={pending || x.blockedBy.length > 0 || x.openGatesUpstream.length > 0} onClick={() => run(() => markTaskDone(loanRef, t.id, evidence, via))}>Mark done</button>
+            </div>
+          ) : null}
+          {open && x.status === "ready" && PLANNABLE_TASKS.includes(t.id) ? (
+            <div className="btn-row small" style={{ alignItems: "center" }}>
+              <button type="button" className="btn" disabled={pending} onClick={() => run(() => proposePlanAction(loanRef, t.id))}>Have the {t.owner_bot_name} bot plan it</button>
+              <span className="muted">The bot writes what it will do in Vesta; it runs only after someone OKs it in Inbox, Bot plans.</span>
             </div>
           ) : null}
           {x.needsSignoff && !x.signedOff && (x.completedAt || x.evidence || x.row.status === "done" || x.status === "needs_human") ? (

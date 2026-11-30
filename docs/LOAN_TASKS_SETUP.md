@@ -26,7 +26,13 @@ Suggested order (most volume, least risk first): Borrower Concierge, Conditions,
 
 **What a switched-on bot does today** (`lib/tasks/runner.ts`): its borrower follow-ups that are due go into that borrower's daily update (at most 3 asks a day), and its real estate agent follow-ups go into one email per agent per loan per day (contract, party contacts, contract amendments, closing date check). The agent's address comes from the loan's file contacts in Vesta. Every one is a draft in Inbox, To send: a person approves it, can press Write with Grok to polish it, and once it's sent the tasks count as followed up. A bot stops drafting after the follow-up limit, and the task goes to a person. A bot that's off drafts nothing. State tasks and other outside parties (spouse, gift donor, landlord) stay with a person.
 
-**What comes next:** doing the Vesta steps themselves through the Vesta API at the autonomy you set, one bot at a time, in the order above.
+**Who did it, and who signed off.** Every task records who did the work (a person, a bot, or Vesta's own data) and how (through the Vesta API, in the Vesta UI, or outside Vesta), apart from who signed it off. A bot can do the work of a task that needs a person, but the task stays "needs a person" until the right person signs off. Underwriting decisions and rate locks or extensions are never made by a bot.
+
+**Bots that act in Vesta: plan, OK, do.** Set a bot to *Act after a person OKs its plan* and give it a Vesta user (ID and name) on the Bots page. The bot then writes a plan for each task it can do: which Vesta calls, with which values, as which Vesta user. Plans appear in Inbox, Bot plans (the hourly sweep writes them, or press "Have the bot plan it" on a task). Mark, Lorinn or a person in the task's role clicks **OK, do it** (PROD: Mark only), and the bot runs the plan with the `x-userId` header. The plan, who approved it, and what each call returned are kept side by side, and every call is in the loan's task log as "bot X, acting as Vesta user Y". Plans expire after a day. Today the bots can plan the two compliance tests (DS-02 and CT-03); a person marks those done after reading the report.
+
+**Setup for this part:** run `supabase/migrations/20261130020000_task_completion.sql` in the Supabase SQL Editor (it only adds columns and a table).
+
+**What comes next:** more plans, one bot at a time, in the order above.
 
 ## How follow-ups work
 
