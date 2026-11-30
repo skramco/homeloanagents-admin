@@ -11,6 +11,9 @@ import type { Loan, Role } from "./types";
 import { STAGES } from "./sample-data";
 import { getJson } from "./vesta/loan";
 import { grokConfigured, writeWithGrok, type Written } from "./grok";
+import { buildChecklist } from "./tasks/engine";
+import { applyOverrides, factsFromVestaLoan } from "./tasks/facts";
+import { loadManyLoanStates, loadSettings } from "./tasks/store";
 import { conditionDetail, conditionSummary, isBorrowerCondition, isClosed } from "./conditions";
 
 export type TaskType = "Daily update" | "Condition request" | "Support reply";
@@ -42,6 +45,8 @@ export type Draft = {
   monitor: "passed" | "flagged" | "blocked";
   note?: string;
   inbound?: Inbound;
+  /** Loan tasks whose borrower follow-up rides in this message (recorded as nudges when it's sent). */
+  taskIds?: string[];
   /** Who wrote the text: Grok, or the template (and why Grok's version wasn't used). */
   writtenBy?: "grok" | "template";
   writtenNote?: string;
@@ -110,7 +115,10 @@ export function openConditions(list: unknown): Json[] {
   return (list as Json[]).filter((c) => isBorrowerCondition(c) && !isClosed(c) && !/^(ReadyToApprove|ManuallyCompleted|AutomaticallyCompleted)$/i.test(String(c.conditionStatus ?? "")));
 }
 
-function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[]): Draft[] {
+/** Borrower asks from the loan's task checklist, at most 3, hard gates and late ones first. */
+export type TaskAsk = { id: string; text: string };
+
+function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAsk[] = []): Draft[] {
   const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
   const first = str(borrower?.firstName) ?? loan.name.split(" ")[0] ?? "there";
   const email = str(borrower?.emailAddress);
@@ -135,11 +143,16 @@ function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[]): Draft[] {
     ? `What we need from you (${details.length} item${details.length === 1 ? "" : "s"}):\n\n` +
       details.map((d) => conditionSummary(d)).join("\n\n") +
       `\n\nHow to send ${details.length === 1 ? "it" : "them"}: upload in your HomeLoanAgents portal, or reply to this email with ${details.length === 1 ? "it" : "them"} attached. If you're not sure what counts, reply and we'll help.`
-    : "What we need from you: nothing right now.";
+    : asks.length
+      ? ""
+      : "What we need from you: nothing right now.";
+  const also = asks.length
+    ? `${details.length ? "Also needed" : "What we need from you"}:\n\n${asks.map((a) => `- ${a.text}`).join("\n")}`
+    : "";
   const body =
     `Hi ${first},\n\nHere's your loan update for ${today()}.\n\n` +
     `Where you are: ${STAGE_PLAIN[stage] ?? STAGES[stage]}\n\n` +
-    `${needs}\n\n` +
+    [needs, also].filter(Boolean).join("\n\n") + "\n\n" +
     (next.length ? `What's next: ${next.join(" ")}\n\n` : "What's next: we'll update you as soon as anything moves.\n\n") +
     SIGN_OFF;
   drafts.unshift({
@@ -152,6 +165,7 @@ function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[]): Draft[] {
     to: email,
     subject: `Your loan update for ${today()}`,
     body,
+    taskIds: asks.map((a) => a.id),
     ...(noEmail ?? monitor(body)),
   });
   return drafts;
@@ -217,6 +231,28 @@ export async function writeDraft(d: Draft): Promise<Draft> {
 /** Drafts for active Vesta loans (not funded), up to MAX_LOANS per load. */
 export async function buildDrafts(loans: Loan[]): Promise<DraftResult> {
   const { contexts, checked, skipped, errors } = await loadLoanContexts(loans);
-  const drafts = await polishDrafts(contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions)));
+  const asks = await taskAsks(contexts).catch(() => new Map<string, TaskAsk[]>());
+  const drafts = await polishDrafts(contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions, asks.get(c.loan.id))));
   return { drafts, checked, skipped, errors };
+}
+
+/**
+ * Borrower follow-ups from each loan's task checklist that are due now. They ride in the one
+ * daily update (never a separate email), at most 3 per day, so borrowers aren't overloaded.
+ */
+async function taskAsks(contexts: LoanContext[]): Promise<Map<string, TaskAsk[]>> {
+  const [settings, saved] = await Promise.all([loadSettings(), loadManyLoanStates(contexts.map((c) => c.loan.id))]);
+  const out = new Map<string, TaskAsk[]>();
+  for (const c of contexts) {
+    const s = saved.get(c.loan.id);
+    const checklist = buildChecklist(applyOverrides(factsFromVestaLoan(c.vLoan), s?.overrides), s?.rows ?? [], settings);
+    const asks = checklist.tasks
+      .filter((x) => x.nudge?.ask && x.nudge.dueNow)
+      .sort((a, b) => Number(b.late) - Number(a.late) || Number(b.t.hard_gate) - Number(a.t.hard_gate) || (a.dueDate ?? "9").localeCompare(b.dueDate ?? "9"))
+      .filter((x, i, all) => all.findIndex((y) => y.nudge!.ask === x.nudge!.ask) === i)
+      .slice(0, 3)
+      .map((x) => ({ id: x.t.id, text: x.nudge!.ask! }));
+    if (asks.length) out.set(c.loan.id, asks);
+  }
+  return out;
 }

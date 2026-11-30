@@ -7,6 +7,8 @@ import { loadActivity, loadSavedReviews } from "@/lib/reviews";
 import { loadSupportInbox } from "@/lib/support/inbox";
 import { STAGES } from "@/lib/sample-data";
 import type { Loan } from "@/lib/types";
+import { dueText } from "@/lib/tasks/engine";
+import { openItems, pipelineChecklists } from "@/lib/tasks/service";
 
 /**
  * Today: everything that needs a person, so someone can see the bots are doing their work
@@ -21,6 +23,9 @@ export default function TodayPage() {
       </header>
       <Suspense fallback={<Pending title="Messages waiting for approval" />}>
         <Waiting />
+      </Suspense>
+      <Suspense fallback={<Pending title="Task deadlines" />}>
+        <TaskDeadlines />
       </Suspense>
       <Suspense fallback={<Pending title="Loans that need a nudge" />}>
         <Stuck />
@@ -139,6 +144,34 @@ async function Problems() {
     <section className="card" style={{ gap: 4 }}>
       <span className="section-label">Messages that didn’t go out</span>
       <RecentList recent={activity.problems} />
+    </section>
+  );
+}
+
+async function TaskDeadlines() {
+  const { loans } = await loadLoans();
+  const { byLoan } = await pipelineChecklists(loans);
+  const items = openItems(loans, byLoan);
+  const urgent = items
+    .filter((i) => (i.x.late || i.x.atRisk) && i.x.t.hard_gate)
+    .sort((a, b) => Number(b.x.late) - Number(a.x.late) || (a.x.dueDate ?? "9").localeCompare(b.x.dueDate ?? "9"));
+  const people = items.filter((i) => i.x.status === "needs_human").length;
+  return (
+    <section className="card" style={{ gap: 8 }}>
+      <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+        <span className="section-label">Hard gates late or due within 2 business days · {urgent.length}</span>
+        <Link href="/tasks" className="small">{people} task{people === 1 ? "" : "s"} need a person · open Tasks</Link>
+      </div>
+      {urgent.length === 0 ? <span className="muted small">No hard gate is late or at risk.</span> : null}
+      {urgent.slice(0, 12).map(({ loan, x }) => (
+        <Link key={`${loan.id}-${x.t.id}`} href={`/loans/${loan.id}#task-${x.t.id}`} className="small" style={{ display: "flex", gap: 8, flexWrap: "wrap", textDecoration: "none", color: "inherit" }}>
+          <strong>{loan.name}</strong>
+          <span className="mono task-id">{x.t.id}</span>
+          <span>{x.t.task}</span>
+          <span style={{ color: x.late ? "#A3261B" : "#7A4A00", fontWeight: 700 }}>{dueText(x)}</span>
+          <span className="ai-tag">{x.t.owner_bot_name}</span>
+        </Link>
+      ))}
     </section>
   );
 }

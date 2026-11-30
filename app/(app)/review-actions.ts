@@ -8,6 +8,7 @@ import { missingTable, supabaseConfigured } from "@/lib/reviews";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import type { ReviewOutcome } from "@/components/Workspace";
 import { deliver, sendBlocker } from "@/lib/send";
+import { recordNudges } from "@/lib/tasks/store";
 
 export type ReviewResult = { ok: true; saved: boolean; sent?: boolean; note?: string } | { ok: false; error: string };
 
@@ -75,6 +76,8 @@ export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBo
     return { ok: true, saved: true, sent: false, note: `Saved, but sending failed: ${out.error}` };
   }
   await db.from("outbound_messages").update({ send_status: "sent", provider: out.provider, provider_message_id: out.providerId, sent_at: now, updated_at: now }).eq("id", draft.id);
+  // The borrower follow-ups that rode in this message count as nudges on their tasks.
+  if (draft.taskIds?.length && draft.loanId) await recordNudges(draft.loanId, draft.taskIds, `${draft.taskType} ${row.channel}`, reviewer).catch(() => undefined);
   return { ok: true, saved: true, sent: true };
 }
 

@@ -33,6 +33,8 @@ export type VestaLoanDetail = {
   /** Every non-empty field on the loan, flattened to path = value (sensitive fields removed). */
   allFields: DetailRow[];
   errors: string[];
+  /** The full Vesta loan, server-side only (for the task engine). Strip before passing to the browser. */
+  raw?: Json | null;
 };
 
 // Never shown, even though the processors can see them in Vesta.
@@ -296,5 +298,6 @@ export async function loadVestaLoanDetail(vestaLoanId: string): Promise<VestaLoa
     documents = (docR.value as Json[]).filter((d) => d.status !== "Archived").map(mapDocument);
   } else if (docR.status === "rejected") errors.push(`Documents: ${why(docR)}`);
 
-  return { ...base, conditions, documents, errors };
+  const raw = loanR.status === "fulfilled" && isObj(loanR.value) ? loanR.value : null;
+  return { ...base, conditions, documents, errors, raw };
 }

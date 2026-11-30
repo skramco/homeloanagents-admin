@@ -213,8 +213,26 @@ function rowToLoan(row: PipelineLoanRow, colIndex: Map<string, number>): Loan | 
     gaps: [],
     conditions: [],
     facts,
+    vestaStage,
+    taskFacts: {
+      purpose: str("Loan purpose"),
+      cashOut: str("Refinance cash out determination type", "Cash out type"),
+      state: str("Subject property state"),
+      occupancy: str("Property usage type", "Intended usage type", "Occupancy", "Property usage"),
+      applicationDate: iso(appDate),
+      leSent: iso(leSent),
+      cdSent: iso(cdSent),
+      lockDate: iso(lockConfirmed),
+      lockExpires: iso(lockExp),
+      closing: iso(estClose),
+      funded: iso(funded),
+      clearedToClose: iso(ctc),
+      submittedToUw: iso(submittedUw),
+    },
   };
 }
+
+const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 /** Loads the HLA pipeline view from Vesta in the selected environment (BETA by default). */
 export async function loadVestaPipeline(): Promise<VestaPipelineResult> {

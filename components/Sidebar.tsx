@@ -12,6 +12,7 @@ export function Sidebar({ loanCount }: { loanCount: number }) {
   const items = [
     { href: "/", label: "Today", count: "", hot: false },
     { href: "/loans", label: "Loans", count: String(loanCount), hot: false },
+    { href: "/tasks", label: "Tasks", count: "", hot: false },
     { href: "/inbox", label: "Inbox", count: "", hot: false },
     { href: "/bots", label: "Bots", count: "", hot: false },
   ];
