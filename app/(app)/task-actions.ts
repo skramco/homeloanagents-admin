@@ -172,7 +172,7 @@ export async function seedTaskMapAction(): Promise<ActionResult> {
   return r.ok ? { ok: true, note: r.message } : { ok: false, error: r.message };
 }
 
-export async function saveBotAction(id: string, patch: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes" | "vesta_user_id" | "vesta_user_name">): Promise<ActionResult> {
+export async function saveBotAction(id: string, patch: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes" | "vesta_user_id" | "vesta_user_name" | "vesta_prod_user_id" | "vesta_prod_user_name">): Promise<ActionResult> {
   const me = await who();
   if (!me) return { ok: false, error: "Your session ended. Sign in again." };
   if (me !== "Mark" && me !== "Lorinn") return { ok: false, error: "Only Mark or Lorinn can change a bot." };
@@ -181,9 +181,20 @@ export async function saveBotAction(id: string, patch: Pick<BotSettings, "enable
   if (patch.sender_email && !/^[^@\s]+@homeloanagents\.com$/i.test(patch.sender_email.trim())) return { ok: false, error: "Use an @homeloanagents.com address." };
   if (id === "lock_and_pricing" && patch.autonomy === "act") return { ok: false, error: "Lock & Pricing always needs Mark: it can't act on its own." };
   const vestaUser = patch.vesta_user_id?.trim() || null;
-  if (vestaUser && !isVestaUserId(vestaUser)) return { ok: false, error: "The Vesta user ID is a GUID, like 6db9be88-0160-4a4b-8910-b0a14944f7ae." };
-  if ((patch.autonomy === "act" || patch.autonomy === "act_with_review") && patch.enabled && !vestaUser) return { ok: false, error: "Give the bot a Vesta user to act as before it can act in Vesta." };
-  const fields = { enabled: patch.enabled, autonomy: patch.autonomy, sender_email: patch.sender_email?.trim() || null, notes: patch.notes, ...(vestaUser || patch.vesta_user_id !== undefined ? { vesta_user_id: vestaUser, vesta_user_name: patch.vesta_user_name?.trim() || null } : {}) };
+  const prodUser = patch.vesta_prod_user_id?.trim() || null;
+  const guid = "a GUID, like 6db9be88-0160-4a4b-8910-b0a14944f7ae";
+  if (vestaUser && !isVestaUserId(vestaUser)) return { ok: false, error: `The BETA Vesta user ID is ${guid}.` };
+  if (prodUser && !isVestaUserId(prodUser)) return { ok: false, error: `The PROD Vesta user ID is ${guid}.` };
+  if (prodUser && me !== "Mark") return { ok: false, error: "Only Mark can set a bot's PROD Vesta user." };
+  if ((patch.autonomy === "act" || patch.autonomy === "act_with_review") && patch.enabled && !vestaUser && !prodUser) return { ok: false, error: "Give the bot a Vesta user to act as (BETA, PROD or both) before it can act in Vesta." };
+  const fields = {
+    enabled: patch.enabled,
+    autonomy: patch.autonomy,
+    sender_email: patch.sender_email?.trim() || null,
+    notes: patch.notes,
+    ...(patch.vesta_user_id !== undefined ? { vesta_user_id: vestaUser, vesta_user_name: patch.vesta_user_name?.trim() || null } : {}),
+    ...(patch.vesta_prod_user_id !== undefined ? { vesta_prod_user_id: prodUser, vesta_prod_user_name: patch.vesta_prod_user_name?.trim() || null } : {}),
+  };
   const r = await saveBotSettings(id, fields, me);
   revalidatePath("/bots");
   return r ? { ok: false, error: r } : { ok: true };

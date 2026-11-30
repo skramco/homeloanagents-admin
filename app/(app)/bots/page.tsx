@@ -58,7 +58,7 @@ export default async function BotsPage() {
       late: mine.filter((i) => i.x.late).length,
       needsHuman: mine.filter((i) => i.x.status === "needs_human").length,
       followUps: mine.filter((i) => i.x.nudge?.dueNow && (i.x.nudge.ask || (AGENT_ASK[i.x.t.id] && i.x.t.states === "ALL"))).length,
-      settings: { enabled: st?.enabled ?? false, autonomy: st?.autonomy ?? "draft", sender_email: st?.sender_email ?? null, notes: st?.notes ?? null, vesta_user_id: st?.vesta_user_id ?? null, vesta_user_name: st?.vesta_user_name ?? null, updated_by: st?.updated_by ?? null, updated_at: st?.updated_at ?? null },
+      settings: { enabled: st?.enabled ?? false, autonomy: st?.autonomy ?? "draft", sender_email: st?.sender_email ?? null, notes: st?.notes ?? null, vesta_user_id: st?.vesta_user_id ?? null, vesta_user_name: st?.vesta_user_name ?? null, vesta_prod_user_id: st?.vesta_prod_user_id ?? null, vesta_prod_user_name: st?.vesta_prod_user_name ?? null, updated_by: st?.updated_by ?? null, updated_at: st?.updated_at ?? null },
     };
   });
   const active = loans.filter((l) => l.source === "vesta" && l.stage < 8).length;

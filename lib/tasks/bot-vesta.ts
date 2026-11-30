@@ -25,11 +25,20 @@ const DENIED: { re: RegExp; why: string }[] = [
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isVestaUserId = (v: string) => GUID.test(v.trim());
 
+type BotUsers = Pick<BotSettings, "vesta_user_id" | "vesta_user_name" | "vesta_prod_user_id" | "vesta_prod_user_name">;
+
+/** The Vesta user a bot acts as in this environment. BETA and PROD have different user IDs. */
+export function vestaUserFor(bot: BotUsers | undefined, env: VestaEnv): { id: string; name: string | null } | null {
+  const id = env === "prod" ? bot?.vesta_prod_user_id : bot?.vesta_user_id;
+  if (!id || !isVestaUserId(id)) return null;
+  return { id: id.trim(), name: (env === "prod" ? bot?.vesta_prod_user_name : bot?.vesta_user_name) ?? null };
+}
+
 /** Why this bot can't make this Vesta call, or null when it can. */
-export function botCallBlocker(bot: Pick<BotSettings, "enabled" | "autonomy" | "vesta_user_id"> | undefined, method: string, path: string): string | null {
+export function botCallBlocker(bot: (Pick<BotSettings, "enabled" | "autonomy"> & BotUsers) | undefined, method: string, path: string, env: VestaEnv): string | null {
   if (!bot?.enabled) return "The bot is switched off.";
   if (bot.autonomy !== "act" && bot.autonomy !== "act_with_review") return "The bot is set to draft only, so it doesn't change anything in Vesta.";
-  if (!bot.vesta_user_id || !isVestaUserId(bot.vesta_user_id)) return "The bot has no Vesta user to act as. Set one on the Bots page.";
+  if (!vestaUserFor(bot, env)) return `The bot has no ${env.toUpperCase()} Vesta user to act as. Set one on the Bots page.`;
   if (method.toUpperCase() !== "GET") for (const d of DENIED) if (d.re.test(path)) return d.why;
   return null;
 }
@@ -47,7 +56,8 @@ export async function vestaAsBot(args: {
   env: VestaEnv;
 }): Promise<BotCallResult> {
   const { bot, method, path } = args;
-  const blocker = botCallBlocker(bot, method, path);
+  const user = vestaUserFor(bot, args.env);
+  const blocker = botCallBlocker(bot, method, path, args.env);
   const log = (status: number | null, error: string | null) =>
     getSupabaseAdmin()
       .from("loan_task_events")
@@ -56,7 +66,7 @@ export async function vestaAsBot(args: {
         template_id: args.templateId ?? null,
         kind: "vesta_api",
         actor: `bot:${bot.id}`,
-        detail: { bot: bot.id, acting_as_vesta_user: bot.vesta_user_id ?? null, acting_as_name: bot.vesta_user_name ?? null, via: "vesta_api", method, path, env: args.env, status, error },
+        detail: { bot: bot.id, acting_as_vesta_user: user?.id ?? null, acting_as_name: user?.name ?? null, via: "vesta_api", method, path, env: args.env, status, error },
       })
       .then(() => undefined, () => undefined);
   if (blocker) {
@@ -68,7 +78,7 @@ export async function vestaAsBot(args: {
       path,
       {
         method,
-        headers: { [VESTA_USER_HEADER]: bot.vesta_user_id!, ...(args.body === undefined ? {} : { "Content-Type": "application/json" }) },
+        headers: { [VESTA_USER_HEADER]: user!.id, ...(args.body === undefined ? {} : { "Content-Type": "application/json" }) },
         body: args.body === undefined ? undefined : JSON.stringify(args.body),
         signal: AbortSignal.timeout(15_000),
       },
