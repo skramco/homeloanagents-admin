@@ -4,6 +4,7 @@ import { gmailConfigured, loadSupportEmail, supportMailbox } from "./gmail";
 import { loadSupportTexts, twilioConfigured } from "./twilio";
 import { draftReplies } from "./match";
 import type { InboundMessage } from "./types";
+import { loadHidden } from "../archive";
 
 export type SourceStatus = { name: string; configured: boolean; count: number; error: string | null };
 export type SupportResult = DraftResult & { sources: SourceStatus[]; mailbox: string };
@@ -18,14 +19,20 @@ async function source(name: string, configured: boolean, load: () => Promise<Inb
   }
 }
 
-/** Support email and texts from the last 7 days, each matched to a loan with a draft reply. */
+/**
+ * Support email and texts from the last 7 days, each matched to a loan with a draft reply.
+ * Questions a person archived or deleted are left out everywhere (Inbox and Today).
+ */
 export async function loadSupportInbox(loans: Loan[]): Promise<SupportResult> {
-  const [email, text, ctx] = await Promise.all([
+  const [email, text, ctx, hidden] = await Promise.all([
     source("Email (Google Workspace)", gmailConfigured(), loadSupportEmail),
     source("Text (Twilio)", twilioConfigured(), loadSupportTexts),
     loadLoanContexts(loans),
+    loadHidden("question"),
   ]);
-  const messages = [...email.messages, ...text.messages].sort((a, b) => b.at.localeCompare(a.at));
+  const messages = [...email.messages, ...text.messages]
+    .filter((m) => !hidden.rows.has(`support-${m.id}`))
+    .sort((a, b) => b.at.localeCompare(a.at));
   return {
     drafts: await polishDrafts(draftReplies(messages, loans, ctx.contexts)),
     checked: ctx.checked,

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PipelineView } from "@/components/PipelineView";
 import { loadLoans, supabaseConfigured } from "@/lib/data";
 import { loadSavedReviews } from "@/lib/reviews";
@@ -37,6 +38,7 @@ export default async function PipelinePage() {
       ) : supabaseConfigured() ? (
         <div className="banner">
           <span className="live-dot" /> {liveCount} voice-agent lead{liveCount === 1 ? "" : "s"} from Supabase.
+          <Link href="/leads" className="btn link" style={{ minHeight: 0, padding: 0 }}>Archive or delete leads</Link>
         </div>
       ) : (
         <div className="banner warn">Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to show voice-agent leads.</div>
