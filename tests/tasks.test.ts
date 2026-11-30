@@ -127,3 +127,33 @@ test("TA states are never called licensed", () => {
   }
   assert.equal(authorityLabel("CA"), "Licensed");
 });
+
+test("bot runner: agent follow-ups only from switched-on bots, one email per agent, stop at the limit", async () => {
+  const { agentMessages, borrowerAsks, agentContacts } = await import("../lib/tasks/runner");
+  const f: LoanFacts = { ...emptyFacts(), loanType: "purchase", state: "CA", occupancy: "primary", dates: { application_date: "2026-12-01", closing_date: "2026-12-30" } };
+  const c = buildChecklist(f, [], undefined, new Date("2026-12-01T18:00:00Z"));
+  assert.equal(c.byId.get("SU-10")!.status, "waiting_on_third_party");
+  const vLoan = {
+    primaryContacts: { buyerRealEstateAgent: "b2" },
+    buyerRealEstateAgents: [{ id: "b1", firstName: "Old", emailAddress: "old@x.com" }, { id: "b2", firstName: "Dana", lastName: "Lee", emailAddress: "dana@x.com" }],
+    sellerRealEstateAgents: [],
+  };
+  assert.equal(agentContacts(vLoan).buyer!.email, "dana@x.com");
+  const off = new Map();
+  assert.equal(agentMessages(c, vLoan, "Pat Doe", off, { maxNudges: 3 }).length, 0);
+  assert.equal(borrowerAsks(c, off).length, 0);
+  const on = new Map([["intake_setup", { enabled: true, autonomy: "draft" as const }]]);
+  const msgs = agentMessages(c, vLoan, "Pat Doe", on, { maxNudges: 3 });
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].to, "dana@x.com");
+  assert.deepEqual(msgs[0].taskIds, ["SU-10"]); // SU-12 waits on SU-10
+  assert.match(msgs[0].body, /^Hi Dana,/);
+  assert.doesNotMatch(msgs[0].body, /\brate|apr|fee|payment/i);
+  // No listing agent and nothing due for them: no second email. Past the follow-up limit: none.
+  const tried: TaskRow[] = ["SU-10"].map((id) => ({ ...blankRow(id), nudge_count: 3, last_nudge_at: "2026-11-29T00:00:00Z" }));
+  assert.equal(agentMessages(buildChecklist(f, tried, undefined, new Date("2026-12-01T18:00:00Z")), vLoan, "Pat Doe", on, { maxNudges: 3 }).length, 0);
+  // No agent email in Vesta: the draft says why instead.
+  const none = agentMessages(c, {}, "Pat Doe", on, { maxNudges: 3 });
+  assert.equal(none[0].to, null);
+  assert.match(none[0].problem!, /file contacts/);
+});

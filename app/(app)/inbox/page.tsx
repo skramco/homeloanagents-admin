@@ -8,7 +8,7 @@ import { loadSupportInbox } from "@/lib/support/inbox";
 
 type Tab = "send" | "questions" | "sent";
 const TABS: { key: Tab; label: string; note: string }[] = [
-  { key: "send", label: "To send", note: "The bots' messages to borrowers: one daily update per borrower, with every open condition and exactly what to provide. Nothing goes out until a person approves it." },
+  { key: "send", label: "To send", note: "The bots' messages: one daily update per borrower, with every open condition and what's due from them, and one email per real estate agent when something is due from the agent. Only switched-on bots add follow-ups. Nothing goes out until a person approves it." },
   { key: "questions", label: "Questions", note: "Borrowers write or text support@homeloanagents.com. Each message is matched to a loan by the sender's email or phone, and the Concierge bot drafts an answer from that loan." },
   { key: "sent", label: "Sent", note: "Everything a person approved or rejected, newest first, with what happened when it was sent." },
 ];
@@ -69,5 +69,5 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
 
   const result = await buildDrafts(loans);
   const saved = await loadSavedReviews(result.drafts.map((d) => d.id));
-  return <DraftQueue result={result} saved={saved} send={sendInfo()} loanNames={loanNames} title="Inbox" intro={active.note} nav={nav} readiness={["Daily update"]} empty="Nothing waiting to send." />;
+  return <DraftQueue result={result} saved={saved} send={sendInfo()} loanNames={loanNames} title="Inbox" intro={active.note} nav={nav} readiness={["Daily update", "Agent follow-up"]} empty="Nothing waiting to send." />;
 }

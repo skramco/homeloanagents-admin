@@ -13,11 +13,13 @@ import { getJson } from "./vesta/loan";
 import { grokConfigured, writeWithGrok, type Written } from "./grok";
 import { buildChecklist } from "./tasks/engine";
 import { applyOverrides, factsFromVestaLoan } from "./tasks/facts";
-import { loadManyLoanStates, loadSettings } from "./tasks/store";
+import { loadBotSettings, loadManyLoanStates, loadSettings } from "./tasks/store";
+import { agentMessages, borrowerAsks } from "./tasks/runner";
+import { BOT_BY_ID, TEMPLATE_BY_ID } from "./tasks/map";
 import { conditionDetail, conditionSummary, isBorrowerCondition, isClosed } from "./conditions";
 
-export type TaskType = "Daily update" | "Condition request" | "Support reply";
-export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Support reply"];
+export type TaskType = "Daily update" | "Condition request" | "Support reply" | "Agent follow-up";
+export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Support reply", "Agent follow-up"];
 
 /** The borrower message a support reply answers. */
 export type Inbound = {
@@ -206,7 +208,7 @@ function applyWritten(d: Draft, w: Written): Draft {
   };
 }
 
-const grokInput = (d: Draft) => ({ id: d.id, taskType: d.taskType, channel: d.channel, subject: d.subject, body: d.body, borrowerMessage: d.inbound?.text });
+const grokInput = (d: Draft) => ({ id: d.id, taskType: d.taskType, channel: d.channel, subject: d.subject, body: d.body, borrowerMessage: d.inbound?.text, audience: d.taskType === "Agent follow-up" ? ("agent" as const) : undefined });
 
 /**
  * For a page load: swaps in the wording Grok already wrote (from cache) and leaves every other
@@ -231,28 +233,41 @@ export async function writeDraft(d: Draft): Promise<Draft> {
 /** Drafts for active Vesta loans (not funded), up to MAX_LOANS per load. */
 export async function buildDrafts(loans: Loan[]): Promise<DraftResult> {
   const { contexts, checked, skipped, errors } = await loadLoanContexts(loans);
-  const asks = await taskAsks(contexts).catch(() => new Map<string, TaskAsk[]>());
-  const drafts = await polishDrafts(contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions, asks.get(c.loan.id))));
+  const work = await botWork(contexts).catch(() => ({ asks: new Map<string, TaskAsk[]>(), agents: [] as Draft[] }));
+  const drafts = await polishDrafts([...contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions, work.asks.get(c.loan.id))), ...work.agents]);
   return { drafts, checked, skipped, errors };
 }
 
 /**
- * Borrower follow-ups from each loan's task checklist that are due now. They ride in the one
- * daily update (never a separate email), at most 3 per day, so borrowers aren't overloaded.
+ * The bot runner's work for each loan (lib/tasks/runner.ts), from switched-on bots only.
+ * Borrower follow-ups ride in the one daily update, at most 3 a day, so borrowers aren't
+ * overloaded. Real estate agents get one email per agent per day with what's due for them.
  */
-async function taskAsks(contexts: LoanContext[]): Promise<Map<string, TaskAsk[]>> {
-  const [settings, saved] = await Promise.all([loadSettings(), loadManyLoanStates(contexts.map((c) => c.loan.id))]);
-  const out = new Map<string, TaskAsk[]>();
+async function botWork(contexts: LoanContext[]): Promise<{ asks: Map<string, TaskAsk[]>; agents: Draft[] }> {
+  const [settings, saved, bots] = await Promise.all([loadSettings(), loadManyLoanStates(contexts.map((c) => c.loan.id)), loadBotSettings()]);
+  const asks = new Map<string, TaskAsk[]>();
+  const agents: Draft[] = [];
+  const day = new Date().toISOString().slice(0, 10);
   for (const c of contexts) {
     const s = saved.get(c.loan.id);
     const checklist = buildChecklist(applyOverrides(factsFromVestaLoan(c.vLoan), s?.overrides), s?.rows ?? [], settings);
-    const asks = checklist.tasks
-      .filter((x) => x.nudge?.ask && x.nudge.dueNow)
-      .sort((a, b) => Number(b.late) - Number(a.late) || Number(b.t.hard_gate) - Number(a.t.hard_gate) || (a.dueDate ?? "9").localeCompare(b.dueDate ?? "9"))
-      .filter((x, i, all) => all.findIndex((y) => y.nudge!.ask === x.nudge!.ask) === i)
-      .slice(0, 3)
-      .map((x) => ({ id: x.t.id, text: x.nudge!.ask! }));
-    if (asks.length) out.set(c.loan.id, asks);
+    const mine = borrowerAsks(checklist, bots);
+    if (mine.length) asks.set(c.loan.id, mine);
+    for (const m of agentMessages(checklist, c.vLoan, c.loan.name, bots, settings)) {
+      agents.push({
+        id: `agent-${m.side}-${c.loan.id.replace(/^v-/, "")}-${day}`,
+        loanId: c.loan.id,
+        taskType: "Agent follow-up",
+        bot: BOT_BY_ID.get(TEMPLATE_BY_ID.get(m.taskIds[0])?.owner_bot ?? "")?.name ?? "Concierge",
+        channel: "Email",
+        reviewer: c.loan.owner,
+        to: m.to,
+        subject: m.subject,
+        body: m.body,
+        taskIds: m.taskIds,
+        ...(m.problem ? { monitor: "blocked" as const, note: m.problem } : monitor(m.body)),
+      });
+    }
   }
-  return out;
+  return { asks, agents };
 }

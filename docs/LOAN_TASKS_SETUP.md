@@ -24,7 +24,9 @@ You don't create bots anywhere else. All 15 appear on the **Bots** page, switche
 
 Suggested order (most volume, least risk first): Borrower Concierge, Conditions, Title & Escrow, Appraisal, Property & Insurance, Intake/Setup, Disclosure, Income, Asset, Credit, Closing, Funding, Post-Close, Compliance/QC. Lock & Pricing always stays with Mark.
 
-**What exists today:** task tracking, queues, due dates, sign-offs and bot settings. **What comes next:** a runner for each bot that takes its ready tasks and does them through the Vesta API, at the autonomy you set. We build those one bot at a time, in the order above.
+**What a switched-on bot does today** (`lib/tasks/runner.ts`): its borrower follow-ups that are due go into that borrower's daily update (at most 3 asks a day), and its real estate agent follow-ups go into one email per agent per loan per day (contract, party contacts, contract amendments, closing date check). The agent's address comes from the loan's file contacts in Vesta. Every one is a draft in Inbox, To send: a person approves it, can press Write with Grok to polish it, and once it's sent the tasks count as followed up. A bot stops drafting after the follow-up limit, and the task goes to a person. A bot that's off drafts nothing. State tasks and other outside parties (spouse, gift donor, landlord) stay with a person.
+
+**What comes next:** doing the Vesta steps themselves through the Vesta API at the autonomy you set, one bot at a time, in the order above.
 
 ## How follow-ups work
 

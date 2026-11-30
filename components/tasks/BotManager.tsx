@@ -16,6 +16,8 @@ export type BotCard = {
   ready: number;
   late: number;
   needsHuman: number;
+  /** Borrower or agent follow-ups due now that this bot drafts into the Inbox when it's on. */
+  followUps: number;
   settings: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes"> & { updated_by: string | null; updated_at: string | null };
 };
 
@@ -59,6 +61,12 @@ function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
         {b.late ? <span style={{ color: "#A3261B" }}><strong>{b.late}</strong> late</span> : null}
         {b.needsHuman ? <span style={{ color: "#7A4A00" }}><strong>{b.needsHuman}</strong> need a person</span> : null}
       </span>
+      {b.followUps ? (
+        <span className="small">
+          <strong>{b.followUps}</strong> follow-up{b.followUps === 1 ? "" : "s"} due.{" "}
+          {b.settings.enabled && b.settings.autonomy !== "off" ? <Link href="/inbox?tab=send">Drafted in the Inbox</Link> : <span className="muted">Switch it on to draft them in the Inbox.</span>}
+        </span>
+      ) : null}
       <div className="stack" style={{ gap: 6 }}>
         <label className="btn-row small" style={{ alignItems: "center" }}>
           <input type="checkbox" checked={s.enabled} disabled={!canEdit} onChange={(e) => setS({ ...s, enabled: e.target.checked })} /> Switched on
