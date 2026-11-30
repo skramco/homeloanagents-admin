@@ -49,3 +49,6 @@ export function vestaLoanUrl(env: string, vestaLoanId: string | null): string | 
   if (!base || !vestaLoanId) return null;
   return `${base.replace(/\/+$/, "")}/loans/${encodeURIComponent(vestaLoanId)}`;
 }
+
+/** Tasks a bot can write a Vesta plan for (lib/tasks/plans.ts PROPOSERS). Safe to import in the browser. */
+export const PLANNABLE_TASKS = ["DS-02", "CT-03"];

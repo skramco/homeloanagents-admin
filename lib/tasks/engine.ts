@@ -69,6 +69,18 @@ export const MANUAL_STATUSES: TaskStatus[] = ["in_progress", "waiting_on_borrowe
 
 export type Signoff = { by: string; role: string; at: string; name?: string | null; note?: string | null };
 
+/** Who did a task's work. Separate from who signed it off: a bot can do the work, but a person signs off. */
+export type DoerKind = "person" | "bot" | "vesta";
+/** How the work was done: through the Vesta API, in the Vesta UI, outside Vesta, or read from Vesta's data. */
+export type DoneVia = "vesta_api" | "vesta_ui" | "outside_vesta" | "vesta_data";
+export const VIA_LABEL: Record<DoneVia, string> = {
+  vesta_api: "through the Vesta API",
+  vesta_ui: "in the Vesta UI",
+  outside_vesta: "outside Vesta",
+  vesta_data: "read from Vesta's data",
+};
+export type DoneBy = { kind: DoerKind; who: string; via: DoneVia | null; actingAs: string | null };
+
 /** What has been recorded for one task on one loan (public.loan_tasks). */
 export type TaskRow = {
   template_id: string;
@@ -76,6 +88,11 @@ export type TaskRow = {
   status: TaskStatus | null;
   completed_at: string | null;
   completed_by: string | null;
+  /** person, bot or vesta (null on rows saved before this was recorded). */
+  completed_by_kind?: DoerKind | null;
+  completed_via?: DoneVia | null;
+  /** The Vesta user a bot acted as (x-userId) when it did the work through the API. */
+  acting_vesta_user?: string | null;
   evidence_ref: string | null;
   signoffs: Signoff[];
   waived_reason: string | null;
@@ -163,6 +180,8 @@ export type ComputedTask = {
   evidence: { label: string; date: string; source: string } | null;
   completedAt: string | null;
   completedBy: string | null;
+  /** Who did the work and how, kept apart from who signed off (row.signoffs). */
+  doneBy: DoneBy | null;
   needsSignoff: boolean;
   signoffsNeeded: number;
   signedOff: boolean;
@@ -566,6 +585,7 @@ export function buildChecklist(facts: LoanFacts, savedRows: TaskRow[] = [], sett
     let note: string | null = null;
     let completedAt: string | null = null;
     let completedBy: string | null = null;
+    let doneBy: DoneBy | null = null;
     const reopened = reopen[id] ?? null;
     const rowDone = row.status === "done" && !reopened;
 
@@ -581,6 +601,9 @@ export function buildChecklist(facts: LoanFacts, savedRows: TaskRow[] = [], sett
     } else if (evidence || rowDone) {
       completedAt = rowDone ? row.completed_at ?? evidence?.date ?? null : evidence?.date ?? null;
       completedBy = rowDone ? row.completed_by : "Vesta";
+      doneBy = rowDone
+        ? { kind: row.completed_by_kind ?? (row.completed_by === "Vesta" ? "vesta" : "person"), who: row.completed_by ?? "Unknown", via: row.completed_via ?? null, actingAs: row.acting_vesta_user ?? null }
+        : { kind: "vesta", who: "Vesta", via: "vesta_data", actingAs: null };
       if (needsSignoff && !sign.signed) {
         status = "needs_human";
         note = `Done${evidence && !rowDone ? " in Vesta" : ""}; waiting for ${signoffRule(t).needed - sign.count > 1 ? `${signoffRule(t).needed - sign.count} sign-offs` : "sign-off"} (${signoffRoles(t).map((r) => ROLE_LABEL[r] ?? r).join(" or ")})`;
@@ -654,6 +677,7 @@ export function buildChecklist(facts: LoanFacts, savedRows: TaskRow[] = [], sett
       evidence,
       completedAt,
       completedBy,
+      doneBy,
       needsSignoff,
       signoffsNeeded: signoffRule(t).needed,
       signedOff: sign.signed,
@@ -792,6 +816,14 @@ function loanAlerts(c: Ctx, fund: ReturnType<typeof projectedFunding>): Alert[] 
 }
 
 // ── helpers for people and pages ──
+
+/** Why this task can't be marked done yet (by a person or a bot), or null when it can. */
+export function completionBlocker(x: ComputedTask): string | null {
+  if (x.blockedBy.length) return `Finish ${x.blockedBy.join(", ")} first.`;
+  // Hard gates: a later step can't be marked done while an upstream hard gate is open.
+  if (x.openGatesUpstream.length) return `Hard gate${x.openGatesUpstream.length > 1 ? "s" : ""} ${x.openGatesUpstream.join(", ")} must be done first.`;
+  return null;
+}
 
 export function dueText(x: Pick<ComputedTask, "dueDate" | "daysLeft" | "late" | "ongoing" | "status" | "projected">): string {
   if (CLEARED.includes(x.status)) return "";
