@@ -383,6 +383,9 @@ export type BotSettings = {
   /** The Vesta user the bot acts as through the API (sent as x-userId), and that user's name. */
   vesta_user_id?: string | null;
   vesta_user_name?: string | null;
+  /** PROD user IDs differ from BETA's. */
+  vesta_prod_user_id?: string | null;
+  vesta_prod_user_name?: string | null;
   updated_by: string | null;
   updated_at: string | null;
 };
@@ -391,7 +394,8 @@ export async function loadBotSettings(): Promise<Map<string, BotSettings>> {
   const db = await tasksDb();
   if (!db.ok) return new Map();
   const base = "id, enabled, autonomy, sender_email, notes, updated_by, updated_at";
-  let r = await getSupabaseAdmin().from("task_bots").select(`${base}, vesta_user_id, vesta_user_name`);
+  let r = await getSupabaseAdmin().from("task_bots").select(`${base}, vesta_user_id, vesta_user_name, vesta_prod_user_id, vesta_prod_user_name`);
+  if (r.error) r = (await getSupabaseAdmin().from("task_bots").select(`${base}, vesta_user_id, vesta_user_name`)) as typeof r;
   if (r.error) r = (await getSupabaseAdmin().from("task_bots").select(base)) as typeof r;
   return new Map(((r.data ?? []) as BotSettings[]).map((b) => [b.id, b]));
 }
@@ -404,7 +408,7 @@ export async function saveBotSettings(id: string, patch: Partial<Omit<BotSetting
   const r = await getSupabaseAdmin()
     .from("task_bots")
     .upsert({ id, name: bot.name, owns: bot.owns, human_supervisor: bot.human_supervisor, task_ids: bot.task_ids, ...patch, updated_by: by, updated_at: new Date().toISOString() }, { onConflict: "id" });
-  if (r.error) return /vesta_user/.test(r.error.message) ? "Run the Supabase migration 20261130020000_task_completion.sql first, then save the Vesta user again." : r.error.message;
+  if (r.error) return /vesta_prod_user/.test(r.error.message) ? "Run the Supabase migration 20261130040000_bot_prod_users.sql first, then save the PROD Vesta user again." : /vesta_user/.test(r.error.message) ? "Run the Supabase migration 20261130020000_task_completion.sql first, then save the Vesta user again." : r.error.message;
   await getSupabaseAdmin().from("loan_task_events").insert({ loan_ref: "_bots", template_id: null, kind: "bot", actor: by, detail: { bot: id, ...patch } });
   return null;
 }

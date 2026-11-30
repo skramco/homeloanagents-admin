@@ -171,15 +171,26 @@ test("who did the work is kept apart from who signed off; bot plans and Vesta ca
   assert.deepEqual(x.doneBy, { kind: "bot", who: "Underwriting", via: "vesta_api", actingAs: "Jane (6db9be88-0160-4a4b-8910-b0a14944f7ae)" });
   assert.equal(x.status, "needs_human"); // the bot's work doesn't replace the sign-off
 
-  const bot = { enabled: true, autonomy: "act_with_review" as const, vesta_user_id: "6db9be88-0160-4a4b-8910-b0a14944f7ae" };
-  assert.equal(botCallBlocker(bot, "PUT", "/loans/1/compliance/run"), null);
-  assert.match(botCallBlocker(bot, "POST", "/loans/1/underwriter-decision/make-decision")!, /underwriter/);
-  assert.match(botCallBlocker(bot, "POST", "/loans/1/pricing/request-rate-lock")!, /Mark/);
-  assert.match(botCallBlocker({ ...bot, autonomy: "draft" }, "PUT", "/loans/1/compliance/run")!, /draft only/);
-  assert.match(botCallBlocker({ ...bot, vesta_user_id: null }, "PUT", "/loans/1/compliance/run")!, /Vesta user/);
+  const bot = { enabled: true, autonomy: "act_with_review" as const, vesta_user_id: "6db9be88-0160-4a4b-8910-b0a14944f7ae", vesta_prod_user_id: null };
+  assert.equal(botCallBlocker(bot, "PUT", "/loans/1/compliance/run", "beta"), null);
+  assert.match(botCallBlocker(bot, "POST", "/loans/1/underwriter-decision/make-decision", "beta")!, /underwriter/);
+  assert.match(botCallBlocker(bot, "POST", "/loans/1/pricing/request-rate-lock", "beta")!, /Mark/);
+  assert.match(botCallBlocker({ ...bot, autonomy: "draft" }, "PUT", "/loans/1/compliance/run", "beta")!, /draft only/);
+  assert.match(botCallBlocker({ ...bot, vesta_user_id: null }, "PUT", "/loans/1/compliance/run", "beta")!, /Vesta user/);
 
   assert.equal(canApprove("Mark", { template_id: "CT-03", vesta_env: "prod" }), true);
   assert.equal(canApprove("Lorinn", { template_id: "CT-03", vesta_env: "prod" }), false);
   assert.equal(canApprove("Processor 2", { template_id: "UW-02", vesta_env: "beta" }), true); // underwriter role
   assert.equal(canApprove("Processor 1", { template_id: "UW-02", vesta_env: "beta" }), false);
+});
+
+test("bots act as different Vesta users on BETA and PROD", async () => {
+  const { botCallBlocker, vestaUserFor } = await import("../lib/tasks/bot-vesta");
+  const bot = { enabled: true, autonomy: "act_with_review" as const, vesta_user_id: "6db9be88-0160-4a4b-8910-b0a14944f7ae", vesta_user_name: "Bot (beta)", vesta_prod_user_id: null, vesta_prod_user_name: null };
+  assert.equal(vestaUserFor(bot, "beta")!.name, "Bot (beta)");
+  assert.equal(vestaUserFor(bot, "prod"), null);
+  assert.match(botCallBlocker(bot, "PUT", "/loans/1/compliance/run", "prod")!, /PROD Vesta user/);
+  const both = { ...bot, vesta_prod_user_id: "0195d96c-2c76-7ca7-9cc8-455f328aa2c5", vesta_prod_user_name: "Bot (prod)" };
+  assert.equal(vestaUserFor(both, "prod")!.id, "0195d96c-2c76-7ca7-9cc8-455f328aa2c5");
+  assert.equal(botCallBlocker(both, "PUT", "/loans/1/compliance/run", "prod"), null);
 });

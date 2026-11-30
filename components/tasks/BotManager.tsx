@@ -18,7 +18,7 @@ export type BotCard = {
   needsHuman: number;
   /** Borrower or agent follow-ups due now that this bot drafts into the Inbox when it's on. */
   followUps: number;
-  settings: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes" | "vesta_user_id" | "vesta_user_name"> & { updated_by: string | null; updated_at: string | null };
+  settings: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes" | "vesta_user_id" | "vesta_user_name" | "vesta_prod_user_id" | "vesta_prod_user_name"> & { updated_by: string | null; updated_at: string | null };
 };
 
 const AUTONOMY: { id: BotSettings["autonomy"]; label: string; note: string }[] = [
@@ -42,7 +42,7 @@ function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
   const [msg, setMsg] = useState<string | null>(null);
   const dirty = JSON.stringify(s) !== JSON.stringify(b.settings);
   const save = () => start(async () => {
-    const r = await saveBotAction(b.id, { enabled: s.enabled, autonomy: s.autonomy, sender_email: s.sender_email, notes: s.notes, vesta_user_id: s.vesta_user_id, vesta_user_name: s.vesta_user_name });
+    const r = await saveBotAction(b.id, { enabled: s.enabled, autonomy: s.autonomy, sender_email: s.sender_email, notes: s.notes, vesta_user_id: s.vesta_user_id, vesta_user_name: s.vesta_user_name, ...(s.vesta_prod_user_id !== b.settings.vesta_prod_user_id || s.vesta_prod_user_name !== b.settings.vesta_prod_user_name ? { vesta_prod_user_id: s.vesta_prod_user_id, vesta_prod_user_name: s.vesta_prod_user_name } : {}) });
     setMsg(r.ok ? "Saved." : r.error);
     if (r.ok) router.refresh();
   });
@@ -75,10 +75,16 @@ function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
           {AUTONOMY.filter((a) => !(b.id === "lock_and_pricing" && a.id === "act")).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
         <span className="small muted">{AUTONOMY.find((a) => a.id === s.autonomy)?.note}</span>
-        <span className="small muted">Vesta user it acts as through the API (sent as x-userId). Vesta shows this user; our log shows the bot.</span>
-        <div className="btn-row">
+        <span className="small muted">Vesta user it acts as through the API (sent as x-userId). Vesta shows this user; our log shows the bot. BETA and PROD have different user IDs.</span>
+        <div className="btn-row" style={{ alignItems: "center" }}>
+          <span className="pill muted" style={{ minWidth: 48 }}>BETA</span>
           <input className="input mono" style={{ flex: 2 }} disabled={!canEdit} placeholder="Vesta user ID (GUID)" value={s.vesta_user_id ?? ""} onChange={(e) => setS({ ...s, vesta_user_id: e.target.value })} />
           <input className="input" style={{ flex: 1 }} disabled={!canEdit} placeholder="Name in Vesta" value={s.vesta_user_name ?? ""} onChange={(e) => setS({ ...s, vesta_user_name: e.target.value })} />
+        </div>
+        <div className="btn-row" style={{ alignItems: "center" }}>
+          <span className="pill attention" style={{ minWidth: 48 }}>PROD</span>
+          <input className="input mono" style={{ flex: 2 }} disabled={!canEdit} placeholder="Vesta user ID (GUID), set by Mark" value={s.vesta_prod_user_id ?? ""} onChange={(e) => setS({ ...s, vesta_prod_user_id: e.target.value })} />
+          <input className="input" style={{ flex: 1 }} disabled={!canEdit} placeholder="Name in Vesta" value={s.vesta_prod_user_name ?? ""} onChange={(e) => setS({ ...s, vesta_prod_user_name: e.target.value })} />
         </div>
         <input className="input" disabled={!canEdit} placeholder="Sender address for vendors (optional), e.g. title@homeloanagents.com" value={s.sender_email ?? ""} onChange={(e) => setS({ ...s, sender_email: e.target.value })} />
         {canEdit ? (

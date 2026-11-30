@@ -12,7 +12,7 @@
 
 import { getSupabaseAdmin } from "../supabase/admin";
 import type { VestaEnv } from "../vesta/config";
-import { vestaAsBot, botCallBlocker } from "./bot-vesta";
+import { vestaAsBot, botCallBlocker, vestaUserFor } from "./bot-vesta";
 import { completionBlocker, type Checklist, type ComputedTask } from "./engine";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./map";
 import { NA_APPROVERS, ROLE_PEOPLE } from "./people";
@@ -66,8 +66,8 @@ export const PROPOSERS: Record<string, (x: ComputedTask, vestaId: string) => Pro
   "CT-03": compliance("final compliance test (APR, points and fees, tolerances, state high-cost)"),
 };
 
-/** Whether this bot may write plans: switched on, set to act after a person's OK, with a Vesta user. */
-export const botPlans = (b: BotSettings | undefined) => Boolean(b?.enabled && (b.autonomy === "act_with_review" || b.autonomy === "act") && b.vesta_user_id);
+/** Whether this bot may write plans: switched on, set to act after a person's OK, with a Vesta user for this environment. */
+export const botPlans = (b: BotSettings | undefined, env: VestaEnv) => Boolean(b?.enabled && (b.autonomy === "act_with_review" || b.autonomy === "act") && vestaUserFor(b, env));
 
 const missingTable = (e: { code?: string; message?: string } | null) => Boolean(e && (e.code === "42P01" || e.code === "PGRST205" || /bot_plans/.test(e.message ?? "")));
 
@@ -77,7 +77,7 @@ export async function proposePlans(loanRef: string, env: VestaEnv, checklist: Ch
   const rows = checklist.tasks.flatMap((x) => {
     const p = PROPOSERS[x.t.id];
     const b = bots.get(x.t.owner_bot);
-    if (!p || !botPlans(b) || completionBlocker(x)) return [];
+    if (!p || !botPlans(b, env) || completionBlocker(x)) return [];
     const plan = p(x, vestaId);
     return plan ? [planRow(loanRef, env, x.t.id, b!, plan, by)] : [];
   });
@@ -91,15 +91,16 @@ export async function proposePlans(loanRef: string, env: VestaEnv, checklist: Ch
 }
 
 function planRow(loanRef: string, env: VestaEnv, templateId: string, b: BotSettings, plan: Proposal, by: string) {
-  const name = b.vesta_user_name ?? null;
+  const user = vestaUserFor(b, env)!;
+  const name = user.name;
   return {
     loan_ref: loanRef,
     vesta_env: env,
     template_id: templateId,
     bot: b.id,
-    acting_vesta_user: b.vesta_user_id,
+    acting_vesta_user: user.id,
     acting_vesta_user_name: name,
-    summary: `${BOT_BY_ID.get(b.id)?.name ?? b.id} bot, acting as Vesta user ${name ? `${name} (${b.vesta_user_id})` : b.vesta_user_id}: ${plan.summary}`,
+    summary: `${BOT_BY_ID.get(b.id)?.name ?? b.id} bot, acting as ${env.toUpperCase()} Vesta user ${name ? `${name} (${user.id})` : user.id}: ${plan.summary}`,
     steps: plan.steps,
     completes_task: plan.completesTask,
     proposed_by: by === "sweep" ? `bot:${b.id}` : by,
@@ -110,7 +111,7 @@ function planRow(loanRef: string, env: VestaEnv, templateId: string, b: BotSetti
 export async function proposeOne(loanRef: string, env: VestaEnv, x: ComputedTask, b: BotSettings | undefined, by: string): Promise<string | null> {
   const p = PROPOSERS[x.t.id];
   if (!p) return "This bot can't plan this task yet.";
-  if (!botPlans(b)) return "Switch the bot on, set it to act after a person's OK, and give it a Vesta user first (Bots page).";
+  if (!botPlans(b, env)) return `Switch the bot on, set it to act after a person's OK, and give it a ${env.toUpperCase()} Vesta user first (Bots page).`;
   const blocker = completionBlocker(x);
   if (blocker) return blocker;
   const plan = p(x, encodeURIComponent(loanRef.replace(/^v-/, "")));
@@ -175,8 +176,8 @@ export async function approveAndRun(args: { id: string; person: string; checklis
   const x = (await args.checklist(plan.loan_ref)).byId.get(plan.template_id);
   const stale = !x ? "This task isn't on the loan's checklist any more." : ["done", "waived", "not_applicable"].includes(x.status) ? "This task is already closed." : completionBlocker(x);
   const bot = args.bots.get(plan.bot);
-  const changed = bot?.vesta_user_id !== plan.acting_vesta_user ? "The bot's Vesta user changed since this plan was written." : null;
-  const why = stale ?? changed ?? plan.steps.map((st) => botCallBlocker(bot, st.method, st.path)).find(Boolean) ?? null;
+  const changed = vestaUserFor(bot, plan.vesta_env)?.id !== plan.acting_vesta_user ? "The bot's Vesta user changed since this plan was written." : null;
+  const why = stale ?? changed ?? plan.steps.map((st) => botCallBlocker(bot, st.method, st.path, plan.vesta_env)).find(Boolean) ?? null;
   if (why) {
     await s.from("bot_plans").update({ status: "expired", decided_by: args.person, decided_at: now(), reject_reason: why, finished_at: now() }).eq("id", plan.id).eq("status", "proposed");
     return { ok: false, message: `Not run: ${why}` };
