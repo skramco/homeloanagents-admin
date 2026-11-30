@@ -51,7 +51,7 @@ export async function loadHidden(kind: ArchiveKind): Promise<HiddenItems> {
       .order("updated_at", { ascending: false })
       .limit(2000);
     if (error) {
-      return { available: false, problem: missingArchiveTable(error) ? "The archived_items table hasn't been added to Supabase yet (migration 20261130020000_archived_items.sql)." : `Supabase: ${error.message}`, rows };
+      return { available: false, problem: missingArchiveTable(error) ? "The archived_items table hasn't been added to Supabase yet (migration 20261130030000_archived_items.sql)." : `Supabase: ${error.message}`, rows };
     }
     for (const r of (data ?? []) as ArchivedRow[]) rows.set(r.item_id, r);
     return { available: true, problem: null, rows };

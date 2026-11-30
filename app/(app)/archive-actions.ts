@@ -39,7 +39,7 @@ export async function changeArchive(kind: ArchiveKind, action: ArchiveAction, it
   const ids = Array.from(clean.keys());
   const current = await db.from("archived_items").select("item_id, state, label, snapshot").eq("kind", kind).in("item_id", ids);
   if (current.error) {
-    return { ok: false, error: missingArchiveTable(current.error) ? "Archiving needs the archived_items table in Supabase. Run migration 20261130020000_archived_items.sql first." : `Couldn't check the items: ${current.error.message}` };
+    return { ok: false, error: missingArchiveTable(current.error) ? "Archiving needs the archived_items table in Supabase. Run migration 20261130030000_archived_items.sql first." : `Couldn't check the items: ${current.error.message}` };
   }
   const existing = new Map((current.data ?? []).map((r) => [r.item_id as string, r as { state: ArchiveState; label: string | null; snapshot: Record<string, unknown> | null }]));
   const now = new Date().toISOString();

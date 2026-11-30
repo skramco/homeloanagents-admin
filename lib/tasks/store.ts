@@ -5,7 +5,7 @@
  */
 
 import { getSupabaseAdmin } from "../supabase/admin";
-import { DEFAULT_SETTINGS, type Checklist, type ComputedTask, type Signoff, type TaskRow, type TaskSettings, type TaskStatus } from "./engine";
+import { DEFAULT_SETTINGS, type Checklist, type ComputedTask, type DoerKind, type DoneVia, type Signoff, type TaskRow, type TaskSettings, type TaskStatus } from "./engine";
 import { endOfDayLA } from "./calendar";
 import type { FactOverrides, LoanFacts } from "./facts";
 import { BOTS, SCHEMA_VERSION, TASK_MAP } from "./map";
@@ -54,6 +54,9 @@ type DbTaskRow = {
   manual_status: TaskStatus | null;
   completed_at: string | null;
   completed_by: string | null;
+  completed_by_kind?: DoerKind | null;
+  completed_via?: DoneVia | null;
+  acting_vesta_user?: string | null;
   evidence_ref: string | null;
   human_signoffs: Signoff[] | null;
   waived_reason: string | null;
@@ -69,8 +72,27 @@ type DbTaskRow = {
   reopened_reason: string | null;
 };
 
-const TASK_COLS =
+const BASE_COLS =
   "loan_ref, template_id, status, manual_status, completed_at, completed_by, evidence_ref, human_signoffs, waived_reason, waived_by, na_reason, na_by, nudge_count, last_nudge_at, next_nudge_at, assigned_human, window_start, due_at, reopened_reason";
+/** Who-did-it columns from migration 20261130020000_task_completion.sql. */
+const DOER_KEYS = ["completed_by_kind", "completed_via", "acting_vesta_user"] as const;
+
+let doerCache: { at: number; ok: boolean } | null = null;
+/** Whether the who-did-it columns are there yet. Checked at most once a minute per server. */
+export async function doerColumns(): Promise<boolean> {
+  if (doerCache && Date.now() - doerCache.at < 60_000) return doerCache.ok;
+  const r = await getSupabaseAdmin().from("loan_tasks").select(DOER_KEYS.join(", ")).limit(1);
+  doerCache = { at: Date.now(), ok: !r.error };
+  return doerCache.ok;
+}
+const taskCols = async () => ((await doerColumns()) ? `${BASE_COLS}, ${DOER_KEYS.join(", ")}` : BASE_COLS);
+/** Drops the who-did-it fields when the columns aren't there yet (the event log still has them). */
+const fitPatch = async <T extends Record<string, unknown>>(patch: T): Promise<T> => {
+  if (await doerColumns()) return patch;
+  const out = { ...patch };
+  for (const k of DOER_KEYS) delete out[k];
+  return out;
+};
 
 function toRow(r: DbTaskRow): TaskRow {
   return {
@@ -78,6 +100,9 @@ function toRow(r: DbTaskRow): TaskRow {
     status: r.manual_status,
     completed_at: r.completed_at,
     completed_by: r.completed_by,
+    completed_by_kind: r.completed_by_kind ?? null,
+    completed_via: r.completed_via ?? null,
+    acting_vesta_user: r.acting_vesta_user ?? null,
     evidence_ref: r.evidence_ref,
     signoffs: r.human_signoffs ?? [],
     waived_reason: r.waived_reason,
@@ -111,12 +136,13 @@ export async function loadLoanTaskState(loanRef: string): Promise<LoanTaskState>
   const db = await tasksDb();
   if (!db.ok) return EMPTY_STATE;
   const s = getSupabaseAdmin();
+  const cols = await taskCols();
   const [head, rows, events] = await Promise.all([
     s.from("loan_checklists").select("facts, fact_overrides").eq("loan_ref", loanRef).maybeSingle(),
-    s.from("loan_tasks").select(TASK_COLS).eq("loan_ref", loanRef),
+    s.from("loan_tasks").select(cols).eq("loan_ref", loanRef),
     s.from("loan_task_events").select("id, template_id, kind, actor, detail, at").eq("loan_ref", loanRef).order("at", { ascending: false }).limit(300),
   ]);
-  const list = (rows.data ?? []) as DbTaskRow[];
+  const list = (rows.data ?? []) as unknown as DbTaskRow[];
   return {
     overrides: (head.data?.fact_overrides ?? {}) as FactOverrides,
     facts: (head.data?.facts as LoanFacts | undefined) ?? null,
@@ -134,17 +160,18 @@ export async function loadManyLoanStates(loanRefs: string[]): Promise<Map<string
   const db = await tasksDb();
   if (!db.ok || !loanRefs.length) return out;
   const s = getSupabaseAdmin();
+  const cols = await taskCols();
   for (let i = 0; i < loanRefs.length; i += 40) {
     const refs = loanRefs.slice(i, i + 40);
     const [heads, rows] = await Promise.all([
       s.from("loan_checklists").select("loan_ref, fact_overrides, facts, updated_at").in("loan_ref", refs),
       // Only rows with something recorded matter for recomputing.
-      s.from("loan_tasks").select(TASK_COLS).in("loan_ref", refs).or("manual_status.not.is.null,nudge_count.gt.0,human_signoff_at.not.is.null"),
+      s.from("loan_tasks").select(cols).in("loan_ref", refs).or("manual_status.not.is.null,nudge_count.gt.0,human_signoff_at.not.is.null"),
     ]);
     for (const h of (heads.data ?? []) as { loan_ref: string; fact_overrides: FactOverrides; facts: LoanFacts | null; updated_at: string }[]) {
       out.set(h.loan_ref, { overrides: h.fact_overrides ?? {}, rows: [], facts: h.facts && Object.keys(h.facts).length ? h.facts : null, updatedAt: h.updated_at });
     }
-    for (const r of (rows.data ?? []) as DbTaskRow[]) {
+    for (const r of (rows.data ?? []) as unknown as DbTaskRow[]) {
       const e = out.get(r.loan_ref) ?? { overrides: {}, rows: [], facts: null, updatedAt: null };
       e.rows.push(toRow(r));
       out.set(r.loan_ref, e);
@@ -185,6 +212,7 @@ export async function saveChecklist(args: {
   if (head.error) return head.error.message;
 
   const prevRows = new Map(previous.rows.map((r) => [r.template_id, r]));
+  const doers = await doerColumns();
   const events: Record<string, unknown>[] = [];
   const old = previous.facts?.dates ?? {};
   const moved = (["application_date", "closing_date", "funding_date", "lock_expires_at", "le_delivered_at"] as const).filter((k) => previous.facts && old[k] !== checklist.facts.dates[k]);
@@ -226,6 +254,15 @@ export async function saveChecklist(args: {
       nudge_count: prev?.nudge_count ?? 0,
       last_nudge_at: prev?.last_nudge_at ?? null,
       next_nudge_at: x.nudge?.next ?? null,
+      // Who did the work: kept as recorded, set to Vesta when Vesta's data proved it, cleared on
+      // reopen. Every row carries all three, since a batch upsert fills missing keys with null.
+      ...(doers
+        ? reopenedNow
+          ? { completed_by_kind: null, completed_via: null, acting_vesta_user: null }
+          : x.status === "done" && x.doneBy && !prev?.completed_by_kind
+            ? { completed_by_kind: x.doneBy.kind, completed_via: x.doneBy.via, acting_vesta_user: x.doneBy.actingAs }
+            : { completed_by_kind: prev?.completed_by_kind ?? null, completed_via: prev?.completed_via ?? null, acting_vesta_user: prev?.acting_vesta_user ?? null }
+        : {}),
       updated_at: now,
     };
   });
@@ -242,11 +279,25 @@ export async function recordTask(loanRef: string, templateId: string, patch: Par
   const db = await tasksDb();
   if (!db.ok) return db.why;
   const s = getSupabaseAdmin();
-  const r = await s.from("loan_tasks").update({ ...patch, updated_at: new Date().toISOString() }).eq("loan_ref", loanRef).eq("template_id", templateId).select("template_id");
+  const r = await s.from("loan_tasks").update({ ...(await fitPatch(patch)), updated_at: new Date().toISOString() }).eq("loan_ref", loanRef).eq("template_id", templateId).select("template_id");
   if (r.error) return r.error.message;
   if (!r.data?.length) return "This loan's checklist hasn't been saved yet. Open the loan once, then try again.";
   await s.from("loan_task_events").insert({ loan_ref: loanRef, template_id: templateId, ...event });
   return null;
+}
+
+/**
+ * Records that a bot did a task's work through the Vesta API, acting as a Vesta user (x-userId).
+ * Vesta shows only that user, so this row and its event are the record of what the bot did.
+ * A task that needs a human sign-off stays "needs a person" until someone signs off.
+ */
+export async function recordBotDone(loanRef: string, templateId: string, bot: { id: string; name: string }, actingAs: { id: string; name: string | null }, evidence: string, call?: { method: string; path: string; status: number }): Promise<string | null> {
+  return recordTask(
+    loanRef,
+    templateId,
+    { manual_status: "done", completed_at: new Date().toISOString(), completed_by: bot.name, completed_by_kind: "bot", completed_via: "vesta_api", acting_vesta_user: actingAs.name ? `${actingAs.name} (${actingAs.id})` : actingAs.id, evidence_ref: evidence, reopened_reason: null },
+    { kind: "status", actor: `bot:${bot.id}`, detail: { to: "done", evidence, done_by: "bot", bot: bot.id, via: "vesta_api", acting_as_vesta_user: actingAs.id, acting_as_name: actingAs.name, ...(call ? { call } : {}) } },
+  );
 }
 
 export async function saveOverrides(loanRef: string, overrides: FactOverrides, event: { actor: string; detail: Record<string, unknown> }): Promise<string | null> {
@@ -323,12 +374,25 @@ export async function seededVersion(): Promise<{ version: string | null; count: 
 
 // ── bots ──
 
-export type BotSettings = { id: string; enabled: boolean; autonomy: "off" | "draft" | "act_with_review" | "act"; sender_email: string | null; notes: string | null; updated_by: string | null; updated_at: string | null };
+export type BotSettings = {
+  id: string;
+  enabled: boolean;
+  autonomy: "off" | "draft" | "act_with_review" | "act";
+  sender_email: string | null;
+  notes: string | null;
+  /** The Vesta user the bot acts as through the API (sent as x-userId), and that user's name. */
+  vesta_user_id?: string | null;
+  vesta_user_name?: string | null;
+  updated_by: string | null;
+  updated_at: string | null;
+};
 
 export async function loadBotSettings(): Promise<Map<string, BotSettings>> {
   const db = await tasksDb();
   if (!db.ok) return new Map();
-  const r = await getSupabaseAdmin().from("task_bots").select("id, enabled, autonomy, sender_email, notes, updated_by, updated_at");
+  const base = "id, enabled, autonomy, sender_email, notes, updated_by, updated_at";
+  let r = await getSupabaseAdmin().from("task_bots").select(`${base}, vesta_user_id, vesta_user_name`);
+  if (r.error) r = (await getSupabaseAdmin().from("task_bots").select(base)) as typeof r;
   return new Map(((r.data ?? []) as BotSettings[]).map((b) => [b.id, b]));
 }
 
@@ -340,7 +404,7 @@ export async function saveBotSettings(id: string, patch: Partial<Omit<BotSetting
   const r = await getSupabaseAdmin()
     .from("task_bots")
     .upsert({ id, name: bot.name, owns: bot.owns, human_supervisor: bot.human_supervisor, task_ids: bot.task_ids, ...patch, updated_by: by, updated_at: new Date().toISOString() }, { onConflict: "id" });
-  if (r.error) return r.error.message;
+  if (r.error) return /vesta_user/.test(r.error.message) ? "Run the Supabase migration 20261130020000_task_completion.sql first, then save the Vesta user again." : r.error.message;
   await getSupabaseAdmin().from("loan_task_events").insert({ loan_ref: "_bots", template_id: null, kind: "bot", actor: by, detail: { bot: id, ...patch } });
   return null;
 }

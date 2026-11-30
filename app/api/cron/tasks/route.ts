@@ -4,7 +4,8 @@
  * every change. Called by netlify/functions/task-sweep.mts with CRON_SECRET.
  *
  * Borrower follow-ups are not sent from here: they ride in the borrower's daily update, which a
- * person approves in the Inbox.
+ * person approves in the Inbox. Bots that act in Vesta write their plans here (lib/tasks/plans.ts);
+ * nothing runs until a person OKs a plan in Inbox, Bot plans.
  */
 
 import { NextResponse } from "next/server";
@@ -12,7 +13,8 @@ import { timingSafeEqual } from "node:crypto";
 import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
 import { vestaFetch } from "@/lib/vesta/config";
 import { checklistForLoan } from "@/lib/tasks/service";
-import { tasksDb } from "@/lib/tasks/store";
+import { loadBotSettings, tasksDb } from "@/lib/tasks/store";
+import { proposePlans } from "@/lib/tasks/plans";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -40,7 +42,8 @@ export async function POST(req: Request) {
   const all = pipe.loans.filter((l) => l.source === "vesta" && l.stage < 8);
   const start = all.length > PER_RUN ? (new Date().getUTCHours() * PER_RUN) % all.length : 0;
   const active = [...all.slice(start), ...all.slice(0, start)].slice(0, PER_RUN);
-  const results: { loan: string; ok: boolean; late?: number; error?: string }[] = [];
+  const bots = await loadBotSettings();
+  const results: { loan: string; ok: boolean; late?: number; plans?: number; error?: string }[] = [];
   const began = Date.now();
   let next = 0;
   const one = async (loan: (typeof active)[number]) => {
@@ -48,7 +51,8 @@ export async function POST(req: Request) {
       const res = await vestaFetch(`/loans/${encodeURIComponent(loan.id.replace(/^v-/, ""))}`, { signal: AbortSignal.timeout(15_000) }, env);
       const vLoan = res.ok ? ((await res.json()) as Record<string, unknown>) : null;
       const r = await checklistForLoan(loan, vLoan, { env, actor: "sweep" });
-      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, error: r.saveError ?? (res.ok ? undefined : `Vesta ${res.status}`) });
+      const plans = vLoan && !r.saveError ? await proposePlans(loan.id, env, r.checklist, bots).catch(() => 0) : 0;
+      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, plans, error: r.saveError ?? (res.ok ? undefined : `Vesta ${res.status}`) });
     } catch (e) {
       results.push({ loan: loan.id, ok: false, error: e instanceof Error ? e.message : String(e) });
     }

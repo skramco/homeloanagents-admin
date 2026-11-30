@@ -16,13 +16,15 @@ export type BotCard = {
   ready: number;
   late: number;
   needsHuman: number;
-  settings: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes"> & { updated_by: string | null; updated_at: string | null };
+  /** Borrower or agent follow-ups due now that this bot drafts into the Inbox when it's on. */
+  followUps: number;
+  settings: Pick<BotSettings, "enabled" | "autonomy" | "sender_email" | "notes" | "vesta_user_id" | "vesta_user_name"> & { updated_by: string | null; updated_at: string | null };
 };
 
 const AUTONOMY: { id: BotSettings["autonomy"]; label: string; note: string }[] = [
-  { id: "draft", label: "Draft only", note: "Prepares the work in Vesta or a draft; a person finishes it." },
-  { id: "act_with_review", label: "Act, a person spot-checks", note: "Does the work; humans review exceptions and samples." },
-  { id: "act", label: "Act on its own", note: "Only for tasks with no human sign-off." },
+  { id: "draft", label: "Draft only", note: "Drafts messages and says what to do in Vesta; a person does the Vesta work." },
+  { id: "act_with_review", label: "Act after a person OKs its plan", note: "Writes a plan of exactly what it will change in Vesta. After a person clicks OK (Inbox, Bot plans), it does it as its Vesta user." },
+  { id: "act", label: "Act on its own", note: "For now this works like the level above: every Vesta change still needs a person's OK." },
 ];
 
 export function BotManager({ bots, canEdit, saved }: { bots: BotCard[]; canEdit: boolean; saved: boolean }) {
@@ -40,7 +42,7 @@ function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
   const [msg, setMsg] = useState<string | null>(null);
   const dirty = JSON.stringify(s) !== JSON.stringify(b.settings);
   const save = () => start(async () => {
-    const r = await saveBotAction(b.id, { enabled: s.enabled, autonomy: s.autonomy, sender_email: s.sender_email, notes: s.notes });
+    const r = await saveBotAction(b.id, { enabled: s.enabled, autonomy: s.autonomy, sender_email: s.sender_email, notes: s.notes, vesta_user_id: s.vesta_user_id, vesta_user_name: s.vesta_user_name });
     setMsg(r.ok ? "Saved." : r.error);
     if (r.ok) router.refresh();
   });
@@ -59,6 +61,12 @@ function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
         {b.late ? <span style={{ color: "#A3261B" }}><strong>{b.late}</strong> late</span> : null}
         {b.needsHuman ? <span style={{ color: "#7A4A00" }}><strong>{b.needsHuman}</strong> need a person</span> : null}
       </span>
+      {b.followUps ? (
+        <span className="small">
+          <strong>{b.followUps}</strong> follow-up{b.followUps === 1 ? "" : "s"} due.{" "}
+          {b.settings.enabled && b.settings.autonomy !== "off" ? <Link href="/inbox?tab=send">Drafted in the Inbox</Link> : <span className="muted">Switch it on to draft them in the Inbox.</span>}
+        </span>
+      ) : null}
       <div className="stack" style={{ gap: 6 }}>
         <label className="btn-row small" style={{ alignItems: "center" }}>
           <input type="checkbox" checked={s.enabled} disabled={!canEdit} onChange={(e) => setS({ ...s, enabled: e.target.checked })} /> Switched on
@@ -67,6 +75,11 @@ function Card({ b, canEdit }: { b: BotCard; canEdit: boolean }) {
           {AUTONOMY.filter((a) => !(b.id === "lock_and_pricing" && a.id === "act")).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
         <span className="small muted">{AUTONOMY.find((a) => a.id === s.autonomy)?.note}</span>
+        <span className="small muted">Vesta user it acts as through the API (sent as x-userId). Vesta shows this user; our log shows the bot.</span>
+        <div className="btn-row">
+          <input className="input mono" style={{ flex: 2 }} disabled={!canEdit} placeholder="Vesta user ID (GUID)" value={s.vesta_user_id ?? ""} onChange={(e) => setS({ ...s, vesta_user_id: e.target.value })} />
+          <input className="input" style={{ flex: 1 }} disabled={!canEdit} placeholder="Name in Vesta" value={s.vesta_user_name ?? ""} onChange={(e) => setS({ ...s, vesta_user_name: e.target.value })} />
+        </div>
         <input className="input" disabled={!canEdit} placeholder="Sender address for vendors (optional), e.g. title@homeloanagents.com" value={s.sender_email ?? ""} onChange={(e) => setS({ ...s, sender_email: e.target.value })} />
         {canEdit ? (
           <div className="btn-row" style={{ alignItems: "center" }}>

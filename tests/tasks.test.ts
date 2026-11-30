@@ -127,3 +127,59 @@ test("TA states are never called licensed", () => {
   }
   assert.equal(authorityLabel("CA"), "Licensed");
 });
+
+test("bot runner: agent follow-ups only from switched-on bots, one email per agent, stop at the limit", async () => {
+  const { agentMessages, borrowerAsks, agentContacts } = await import("../lib/tasks/runner");
+  const f: LoanFacts = { ...emptyFacts(), loanType: "purchase", state: "CA", occupancy: "primary", dates: { application_date: "2026-12-01", closing_date: "2026-12-30" } };
+  const c = buildChecklist(f, [], undefined, new Date("2026-12-01T18:00:00Z"));
+  assert.equal(c.byId.get("SU-10")!.status, "waiting_on_third_party");
+  const vLoan = {
+    primaryContacts: { buyerRealEstateAgent: "b2" },
+    buyerRealEstateAgents: [{ id: "b1", firstName: "Old", emailAddress: "old@x.com" }, { id: "b2", firstName: "Dana", lastName: "Lee", emailAddress: "dana@x.com" }],
+    sellerRealEstateAgents: [],
+  };
+  assert.equal(agentContacts(vLoan).buyer!.email, "dana@x.com");
+  const off = new Map();
+  assert.equal(agentMessages(c, vLoan, "Pat Doe", off, { maxNudges: 3 }).length, 0);
+  assert.equal(borrowerAsks(c, off).length, 0);
+  const on = new Map([["intake_setup", { enabled: true, autonomy: "draft" as const }]]);
+  const msgs = agentMessages(c, vLoan, "Pat Doe", on, { maxNudges: 3 });
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].to, "dana@x.com");
+  assert.deepEqual(msgs[0].taskIds, ["SU-10"]); // SU-12 waits on SU-10
+  assert.match(msgs[0].body, /^Hi Dana,/);
+  assert.doesNotMatch(msgs[0].body, /\brate|apr|fee|payment/i);
+  // No listing agent and nothing due for them: no second email. Past the follow-up limit: none.
+  const tried: TaskRow[] = ["SU-10"].map((id) => ({ ...blankRow(id), nudge_count: 3, last_nudge_at: "2026-11-29T00:00:00Z" }));
+  assert.equal(agentMessages(buildChecklist(f, tried, undefined, new Date("2026-12-01T18:00:00Z")), vLoan, "Pat Doe", on, { maxNudges: 3 }).length, 0);
+  // No agent email in Vesta: the draft says why instead.
+  const none = agentMessages(c, {}, "Pat Doe", on, { maxNudges: 3 });
+  assert.equal(none[0].to, null);
+  assert.match(none[0].problem!, /file contacts/);
+});
+
+test("who did the work is kept apart from who signed off; bot plans and Vesta calls are guarded", async () => {
+  const { botCallBlocker } = await import("../lib/tasks/bot-vesta");
+  const { PROPOSERS, canApprove } = await import("../lib/tasks/plans");
+  const { PLANNABLE_TASKS } = await import("../lib/tasks/vesta-actions");
+  assert.deepEqual(Object.keys(PROPOSERS).sort(), [...PLANNABLE_TASKS].sort());
+
+  // A bot finished UW-02 (needs the underwriter's sign-off) through the API as a Vesta user.
+  const f: LoanFacts = { ...emptyFacts(), loanType: "purchase", state: "CA", occupancy: "primary", dates: { application_date: "2026-12-01" } };
+  const row: TaskRow = { ...blankRow("UW-02"), status: "done", completed_at: "2026-12-10T18:00:00Z", completed_by: "Underwriting", completed_by_kind: "bot", completed_via: "vesta_api", acting_vesta_user: "Jane (6db9be88-0160-4a4b-8910-b0a14944f7ae)" };
+  const x = buildChecklist(f, [row], undefined, new Date("2026-12-10T19:00:00Z")).byId.get("UW-02")!;
+  assert.deepEqual(x.doneBy, { kind: "bot", who: "Underwriting", via: "vesta_api", actingAs: "Jane (6db9be88-0160-4a4b-8910-b0a14944f7ae)" });
+  assert.equal(x.status, "needs_human"); // the bot's work doesn't replace the sign-off
+
+  const bot = { enabled: true, autonomy: "act_with_review" as const, vesta_user_id: "6db9be88-0160-4a4b-8910-b0a14944f7ae" };
+  assert.equal(botCallBlocker(bot, "PUT", "/loans/1/compliance/run"), null);
+  assert.match(botCallBlocker(bot, "POST", "/loans/1/underwriter-decision/make-decision")!, /underwriter/);
+  assert.match(botCallBlocker(bot, "POST", "/loans/1/pricing/request-rate-lock")!, /Mark/);
+  assert.match(botCallBlocker({ ...bot, autonomy: "draft" }, "PUT", "/loans/1/compliance/run")!, /draft only/);
+  assert.match(botCallBlocker({ ...bot, vesta_user_id: null }, "PUT", "/loans/1/compliance/run")!, /Vesta user/);
+
+  assert.equal(canApprove("Mark", { template_id: "CT-03", vesta_env: "prod" }), true);
+  assert.equal(canApprove("Lorinn", { template_id: "CT-03", vesta_env: "prod" }), false);
+  assert.equal(canApprove("Processor 2", { template_id: "UW-02", vesta_env: "beta" }), true); // underwriter role
+  assert.equal(canApprove("Processor 1", { template_id: "UW-02", vesta_env: "beta" }), false);
+});
