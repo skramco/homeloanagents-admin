@@ -194,3 +194,34 @@ test("bots act as different Vesta users on BETA and PROD", async () => {
   assert.equal(vestaUserFor(both, "prod")!.id, "0195d96c-2c76-7ca7-9cc8-455f328aa2c5");
   assert.equal(botCallBlocker(both, "PUT", "/loans/1/compliance/run", "prod"), null);
 });
+
+test("loan facts Vesta already answers aren't asked; questions say what a yes adds", async () => {
+  const { factsFromVestaLoan } = await import("../lib/tasks/facts");
+  const vLoan = {
+    loanPurpose: "Purchase",
+    subjectProperty: { address: { stateCode: "IL", county: "Cook County" }, propertyType: "Condominium", specialFloodHazardAreaIndicator: false, intendedUsageType: "PrimaryResidence" },
+    loanApplicationDate: "2026-12-01",
+    loanToValueRatio: 95,
+    incomes: [{ incomeType: "Employment" }],
+    assets: [{ assetType: "GiftOfCash" }],
+    borrowers: [{ firstName: "Pat", usingPowerOfAttorneyIndicator: false }],
+  };
+  const f = factsFromVestaLoan(vLoan);
+  assert.equal(f.flags.property_in_cook_kane_peoria_will, true);
+  assert.equal(f.flags.property_is_condo, true);
+  assert.equal(f.flags.property_has_hoa, true);
+  assert.equal(f.flags.ltv_over_80, true);
+  assert.equal(f.flags.borrower_self_employed, false);
+  assert.equal(f.flags.gift_funds_used, true);
+  assert.equal(f.flags.power_of_attorney_used, false);
+  const c = buildChecklist(f, [], undefined, new Date("2026-12-02T18:00:00Z"));
+  assert.ok(!c.toConfirm.some((q) => q.fact === "property_in_cook_kane_peoria_will"));
+  assert.equal(c.byId.get("IL-01")!.applies, "yes");
+  // Unknown county: asked, in plain words.
+  const g = factsFromVestaLoan({ ...vLoan, subjectProperty: { ...vLoan.subjectProperty, address: { stateCode: "IL" } } });
+  const q = buildChecklist(g, [], undefined, new Date("2026-12-02T18:00:00Z")).toConfirm.find((x) => x.fact === "property_in_cook_kane_peoria_will")!;
+  assert.equal(q.effect, "If yes, adds 3 Illinois tasks");
+  assert.match(q.taskNames[0], /^IL-01: /);
+  // A county outside the APLD list.
+  assert.equal(factsFromVestaLoan({ ...vLoan, subjectProperty: { ...vLoan.subjectProperty, address: { stateCode: "IL", county: "DuPage" } } }).flags.property_in_cook_kane_peoria_will, false);
+});

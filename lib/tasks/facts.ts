@@ -255,6 +255,11 @@ export function factsFromVestaLoan(loan: Json): LoanFacts {
   setDate("servicing_transfer_date", loan.servicingTransferEffectiveDate);
   setDate("first_payment_date", loan.scheduledFirstPaymentDate);
   setDate("vesta_earliest_closing", loan.earliestAllowedClosingDate);
+  for (const [k, v] of Object.entries(flagsFromVesta(loan, f))) {
+    if (v === null) continue;
+    f.flags[k] = v;
+    f.from[`flag:${k}`] = "vesta";
+  }
   const econsent = borrowers.map((b) => (String(b.econsentStatus ?? "").toLowerCase().includes("accept") ? day(b.econsentCapturedOn) ?? "" : null));
   if (borrowers.length && econsent.every((d) => d)) setDate("econsent_at", econsent.sort().pop());
 
@@ -328,6 +333,39 @@ export function factsFromPipeline(p: PipelineFacts): LoanFacts {
   set("cleared_to_close_at", p.clearedToClose);
   set("submitted_to_uw_at", p.submittedToUw);
   return f;
+}
+
+/** Counties where Illinois' APLD applies (IL-01 to IL-03). */
+const APLD_COUNTIES = ["cook", "kane", "peoria", "will"];
+const countyName = (c: string | null) => (c ?? "").toLowerCase().replace(/\s+county$/, "").trim();
+
+/**
+ * Yes/no facts Vesta's loan record already answers, so nobody is asked. null when Vesta doesn't
+ * say (an empty list proves nothing, so "no" is only set when the list has entries).
+ */
+export function flagsFromVesta(loan: Json, f: Pick<LoanFacts, "state" | "county">): Record<string, boolean | null> {
+  const prop = get(loan, "subjectProperty");
+  const borrowers = Array.isArray(loan.borrowers) ? (loan.borrowers as Json[]) : [];
+  const list = (v: unknown) => (Array.isArray(v) ? (v as Json[]) : []);
+  const incomes = [...list(loan.incomes), ...borrowers.flatMap((b) => list(b.incomes))];
+  const assets = [...list(loan.assets), ...borrowers.flatMap((b) => list(b.assets))];
+  const county = countyName(f.county);
+  const ptype = get(prop, "propertyType");
+  const ltv = typeof loan.loanToValueRatio === "number" && loan.loanToValueRatio > 0 ? (loan.loanToValueRatio <= 1.5 ? loan.loanToValueRatio * 100 : loan.loanToValueRatio) : null;
+  const hoaListed = list(loan.homeOwnersAssociations).length > 0 || (typeof loan.hoaDuesMonthlyPayment === "number" && loan.hoaDuesMonthlyPayment > 0);
+  const poa = borrowers.map((b) => b.usingPowerOfAttorneyIndicator);
+  const sfha = get(prop, "specialFloodHazardAreaIndicator");
+  return {
+    property_in_cook_kane_peoria_will: f.state === "IL" && county ? APLD_COUNTIES.includes(county) : null,
+    property_in_washington_county: f.state === "OR" && county ? county === "washington" : null,
+    property_is_condo: typeof ptype === "string" ? /^condo/i.test(ptype) : null,
+    property_has_hoa: hoaListed || (typeof ptype === "string" && /^(condo|plannedunit)/i.test(ptype)) ? true : null,
+    property_in_sfha: typeof sfha === "boolean" ? sfha : null,
+    borrower_self_employed: incomes.length ? incomes.some((i) => /^selfemployment$/i.test(String(i.incomeType ?? ""))) : null,
+    gift_funds_used: assets.some((a) => /^(giftofcash|grant)$/i.test(String(a.assetType ?? ""))) ? true : null,
+    ltv_over_80: ltv === null ? null : ltv > 80,
+    power_of_attorney_used: poa.some((v) => v === true) ? true : poa.length && poa.every((v) => v === false) ? false : null,
+  };
 }
 
 // ── triggers ──
