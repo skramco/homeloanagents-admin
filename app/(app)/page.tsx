@@ -1,177 +1,121 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { Suspense } from "react";
-import { RecentList } from "@/components/DraftQueue";
-import { loadLoans } from "@/lib/data";
-import { buildDrafts, type Draft } from "@/lib/drafts";
-import { loadActivity, loadSavedReviews } from "@/lib/reviews";
-import { loadSupportInbox } from "@/lib/support/inbox";
-import { STAGES } from "@/lib/sample-data";
-import type { Loan } from "@/lib/types";
-import { dueText } from "@/lib/tasks/engine";
-import { openItems, pipelineChecklists } from "@/lib/tasks/service";
+import { ageText } from "@/lib/aging";
+import { isMine, loadDecisions } from "@/lib/decisions";
+import { NowRow } from "@/components/DecisionRow";
+import { loadOverview } from "@/lib/overview";
+import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
+import { MIGRATION_NOTE } from "@/lib/tracking";
 
 /**
- * Today: everything that needs a person, so someone can see the bots are doing their work
- * and nudge anything that has stalled. Each section loads on its own so the page shows at once.
+ * Command center: is anything wrong? One line says how many things need you and how long the
+ * oldest has waited; below it, every item waiting on a person, oldest past SLA first, with an
+ * owner and an age. Nothing is cut off: the list shows its full count.
  */
-export default function TodayPage() {
+export default async function CommandCenter({ searchParams }: { searchParams: Promise<{ who?: string; all?: string }> }) {
+  const sp = await searchParams;
+  const session = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
+  const me = session?.name ?? "Mark";
+  const who = sp.who === "everyone" ? "everyone" : "mine";
   return (
     <div className="stack" style={{ gap: 20 }}>
-      <header className="page-head">
-        <h1>Today</h1>
-        <span className="muted">What needs a person right now. The Grok bots draft and watch; you approve, answer and nudge.</span>
-      </header>
-      <Suspense fallback={<Pending title="Messages waiting for approval" />}>
-        <Waiting />
-      </Suspense>
-      <Suspense fallback={<Pending title="Task deadlines" />}>
-        <TaskDeadlines />
-      </Suspense>
-      <Suspense fallback={<Pending title="Loans that need a nudge" />}>
-        <Stuck />
-      </Suspense>
-      <Suspense fallback={null}>
-        <Problems />
+      <Suspense fallback={<Head title="Checking every loan…" sub="Reading the pipeline, tasks, plans and messages." />}>
+        <Body me={me} who={who} all={sp.all === "1"} />
       </Suspense>
     </div>
   );
 }
 
-function Pending({ title }: { title: string }) {
+function Head({ title, sub }: { title: string; sub: string }) {
   return (
-    <section className="card" aria-busy="true">
-      <span className="section-label">{title}</span>
-      <span style={{ display: "flex", alignItems: "center", gap: 10 }} className="small muted">
-        <span className="spinner" aria-hidden="true" /> Loading…
-      </span>
-    </section>
+    <header className="page-head">
+      <span className="small muted mono">Command center</span>
+      <h1 className="headline">{title}</h1>
+      <span className="muted">{sub}</span>
+    </header>
   );
 }
 
-const age = (iso: string) => {
-  const h = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 3600_000));
-  return h < 1 ? "just now" : h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
-};
+const LIMIT = 25;
 
-function DraftRow({ d, loanName, tab }: { d: Draft; loanName: string; tab: string }) {
-  return (
-    <Link href={`/inbox?tab=${tab}`} className="small" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", textDecoration: "none", color: "inherit" }}>
-      {d.monitor === "flagged" ? <span className="pill warn">Mark only</span> : d.monitor === "blocked" ? <span className="pill attention">Blocked</span> : null}
-      <strong>{d.inbound ? `${d.inbound.channel} from ${d.inbound.from}` : d.subject || d.taskType}</strong>
-      <span className="muted">
-        {d.loanId ? loanName : "no matching loan"}
-        {d.inbound ? ` · ${age(d.inbound.at)} · “${d.inbound.text.slice(0, 80)}${d.inbound.text.length > 80 ? "…" : ""}”` : ""}
-      </span>
-    </Link>
-  );
-}
+async function Body({ me, who, all }: { me: string; who: "mine" | "everyone"; all: boolean }) {
+  const [ov, d] = await Promise.all([loadOverview(), loadDecisions()]);
+  const active = Array.from(ov.aging.values()).filter((a) => a.active);
+  const scope = who === "mine" ? d.items.filter((i) => isMine(i, me)) : d.items;
+  const needs = scope.filter((i) => i.kind !== "batch");
+  const batches = d.items.filter((i) => i.kind === "batch");
+  const oldest = needs.map((i) => i.at).filter((x): x is string => Boolean(x)).sort()[0] ?? null;
+  const past = needs.filter((i) => i.overSla).length;
+  const stuck = active.filter((a) => a.stuck).length;
+  const soonGates = active.filter((a) => a.lateHardGates > 0).length;
+  const locks = active.filter((a) => a.lockDays !== null && a.lockDays >= 0 && a.lockDays <= 5).length;
+  const closings = active.filter((a) => a.closeDays !== null && a.closeDays >= 0 && a.closeDays <= 5).length;
+  const failed = d.items.filter((i) => i.kind === "failed_send").length;
+  const decisions = d.items.filter((i) => !["stuck", "failed_send"].includes(i.kind));
 
-async function Waiting() {
-  const { loans } = await loadLoans();
-  const names = Object.fromEntries(loans.map((l) => [l.id, l.name]));
-  const [outbound, support] = await Promise.all([buildDrafts(loans), loadSupportInbox(loans)]);
-  const saved = await loadSavedReviews([...outbound.drafts, ...support.drafts].map((d) => d.id));
-  const open = (ds: Draft[]) => ds.filter((d) => !saved.reviewed[d.id]);
-  const questions = open(support.drafts);
-  const toSend = open(outbound.drafts);
-  const markOnly = [...questions, ...toSend].filter((d) => d.monitor === "flagged").length;
+  const title = needs.length === 0
+    ? `All clear${who === "mine" ? ` for ${me}` : ""}: nothing late, stuck or waiting on you.`
+    : `${needs.length} thing${needs.length === 1 ? "" : "s"} need${needs.length === 1 ? "s" : ""} ${who === "mine" ? "you" : "a person"}.${oldest ? ` The oldest has waited ${ageText(oldest)}.` : ""}`;
+  const sub = `${active.length} active loan${active.length === 1 ? "" : "s"} · ${stuck} stuck · ${past} past the ${d.slaHours}-hour decision SLA · ${failed} failed send${failed === 1 ? "" : "s"}`;
+  const shown = all ? needs : needs.slice(0, LIMIT);
+  const q = (o: Record<string, string>) => `/?${new URLSearchParams({ ...(who === "everyone" ? { who: "everyone" } : {}), ...(all ? { all: "1" } : {}), ...o }).toString()}`;
+
   return (
     <>
+      <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "flex-end" }}>
+        <Head title={title} sub={sub} />
+        <div className="btn-row" aria-label="Whose work">
+          <Link href={q({ who: "mine" }).replace("who=mine", "")} className="chip" aria-pressed={who === "mine"}>Mine ({me})</Link>
+          <Link href={q({ who: "everyone" })} className="chip" aria-pressed={who === "everyone"}>Everyone</Link>
+        </div>
+      </div>
+      {!ov.tracking.available ? <div className="banner warn">{ov.tracking.why ?? MIGRATION_NOTE} Until then, stuck loans are judged only by how long tasks have waited.</div> : null}
+      {d.problems.length ? <div className="banner warn">{d.problems.join(" · ")}</div> : null}
+
       <div className="grid-auto">
-        <Link href="/inbox?tab=questions" className="kpi">
-          <span className="kpi-label">Borrower questions to answer</span>
-          <span className="kpi-value" style={{ color: questions.length ? "#A3261B" : "var(--emerald-800)" }}>{questions.length}</span>
-          <span className="small muted">Email and text to support@, last 7 days</span>
+        <Link href="/decisions" className="kpi">
+          <span className="kpi-label">Decisions waiting</span>
+          <span className="kpi-value" style={{ color: decisions.some((i) => i.overSla) ? "#A3261B" : decisions.length ? "#7A4A00" : "var(--emerald-800)" }}>{decisions.filter((i) => i.kind !== "batch").length + batches.reduce((n, b) => n + (b.count ?? 0), 0)}</span>
+          <span className="small muted">{decisions.filter((i) => i.overSla).length} past SLA · {batches.reduce((n, b) => n + (b.count ?? 0), 0)} messages in {batches.length} batch{batches.length === 1 ? "" : "es"}</span>
         </Link>
-        <Link href="/inbox?tab=send" className="kpi">
-          <span className="kpi-label">Updates to approve</span>
-          <span className="kpi-value">{toSend.length}</span>
-          <span className="small muted">One per borrower per day</span>
+        <Link href="/loans?view=stuck" className="kpi">
+          <span className="kpi-label">Stuck loans</span>
+          <span className="kpi-value" style={{ color: stuck ? "#7A4A00" : "var(--emerald-800)" }}>{stuck}</span>
+          <span className="small muted">In a stage, or waiting on someone, longer than its target</span>
         </Link>
-        <Link href="/inbox" className="kpi">
-          <span className="kpi-label">Waiting on Mark</span>
-          <span className="kpi-value" style={{ color: markOnly ? "#7A4A00" : undefined }}>{markOnly}</span>
-          <span className="small muted">Pricing, rate or lock language</span>
+        <Link href="/loans" className="kpi">
+          <span className="kpi-label">Deadlines, next 5 business days</span>
+          <span className="kpi-value">{soonGates + locks + closings}</span>
+          <span className="small muted">{soonGates} late hard gate{soonGates === 1 ? "" : "s"} · {locks} lock{locks === 1 ? "" : "s"} expiring · {closings} closing{closings === 1 ? "" : "s"}</span>
+        </Link>
+        <Link href="/bots" className="kpi">
+          <span className="kpi-label">Bot problems</span>
+          <span className="kpi-value" style={{ color: failed ? "#A3261B" : "var(--emerald-800)" }}>{failed}</span>
+          <span className="small muted">Messages that didn&apos;t go out</span>
         </Link>
       </div>
-      {questions.length ? (
+
+      <section className="card" style={{ gap: 4 }}>
+        <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+          <span className="section-label">Needs {who === "mine" ? "you" : "a person"} now · oldest past SLA first · {shown.length} of {needs.length}</span>
+          {needs.length > LIMIT ? <Link href={all ? q({}).replace("all=1", "") : q({ all: "1" })} className="small">{all ? "Show the first 25" : `Show all ${needs.length}`}</Link> : null}
+        </div>
+        {needs.length === 0 ? <span className="muted small">Nothing is waiting{who === "mine" ? " on you" : ""}. Bots are working the rest.</span> : null}
+        {shown.map((i) => <NowRow key={i.id} i={i} />)}
+      </section>
+
+      {batches.length ? (
         <section className="card" style={{ gap: 8 }}>
-          <span className="section-label">Borrower questions · oldest first</span>
-          {[...questions].reverse().slice(0, 8).map((d) => (
-            <DraftRow key={d.id} d={d} loanName={names[d.loanId] ?? "Loan"} tab="questions" />
+          <span className="section-label">Message batches ready for review</span>
+          {batches.map((b) => (
+            <div key={b.id} className="btn-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <span className="small"><strong>{b.loanName}</strong> · {b.title}</span>
+              <Link href={b.href} className="btn">{b.action}</Link>
+            </div>
           ))}
         </section>
       ) : null}
-      {support.sources.some((s) => s.error) ? (
-        <div className="banner warn">Inbox problem: {support.sources.filter((s) => s.error).map((s) => `${s.name}: ${s.error}`).join(" · ")}</div>
-      ) : null}
     </>
-  );
-}
-
-type Nudge = { loan: Loan; why: string };
-
-async function Stuck() {
-  const [{ loans }, activity] = await Promise.all([loadLoans(), loadActivity()]);
-  const active = loans.filter((l) => l.source === "vesta" && l.stage < 8);
-  const nudges: Nudge[] = [];
-  for (const l of active) {
-    const last = activity.lastSentByLoan[l.id];
-    const days = last ? (Date.now() - new Date(last).getTime()) / 86400_000 : null;
-    if (l.health === "attention") nudges.push({ loan: l, why: l.waiting || "Flagged in Vesta" });
-    else if (l.tridState === "warn") nudges.push({ loan: l, why: `TRID deadline: ${l.trid}` });
-    else if (activity.available && (days === null || days >= 2)) nudges.push({ loan: l, why: days === null ? "No message sent to the borrower yet" : `No message to the borrower in ${Math.floor(days)} days` });
-  }
-  return (
-    <section className="card" style={{ gap: 8 }}>
-      <span className="section-label">Loans that need a nudge · {nudges.length} of {active.length} active</span>
-      {nudges.length === 0 ? <span className="muted small">Every active loan heard from us in the last 2 days, and nothing is flagged.</span> : null}
-      {nudges.slice(0, 15).map(({ loan, why }) => (
-        <Link key={loan.id} href={`/loans/${loan.id}`} className="small" style={{ display: "flex", gap: 8, flexWrap: "wrap", textDecoration: "none", color: "inherit" }}>
-          <strong>{loan.name}</strong>
-          <span className="muted">{STAGES[loan.stage]} · {loan.vesta}</span>
-          <span>{why}</span>
-        </Link>
-      ))}
-    </section>
-  );
-}
-
-async function Problems() {
-  const activity = await loadActivity();
-  if (!activity.problems.length) return null;
-  return (
-    <section className="card" style={{ gap: 4 }}>
-      <span className="section-label">Messages that didn’t go out</span>
-      <RecentList recent={activity.problems} />
-    </section>
-  );
-}
-
-async function TaskDeadlines() {
-  const { loans } = await loadLoans();
-  const { byLoan } = await pipelineChecklists(loans);
-  const items = openItems(loans, byLoan);
-  const urgent = items
-    .filter((i) => (i.x.late || i.x.atRisk) && i.x.t.hard_gate)
-    .sort((a, b) => Number(b.x.late) - Number(a.x.late) || (a.x.dueDate ?? "9").localeCompare(b.x.dueDate ?? "9"));
-  const people = items.filter((i) => i.x.status === "needs_human").length;
-  return (
-    <section className="card" style={{ gap: 8 }}>
-      <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
-        <span className="section-label">Hard gates late or due within 2 business days · {urgent.length}</span>
-        <Link href="/tasks" className="small">{people} task{people === 1 ? "" : "s"} need a person · open Tasks</Link>
-      </div>
-      {urgent.length === 0 ? <span className="muted small">No hard gate is late or at risk.</span> : null}
-      {urgent.slice(0, 12).map(({ loan, x }) => (
-        <Link key={`${loan.id}-${x.t.id}`} href={`/loans/${loan.id}#task-${x.t.id}`} className="small" style={{ display: "flex", gap: 8, flexWrap: "wrap", textDecoration: "none", color: "inherit" }}>
-          <strong>{loan.name}</strong>
-          <span className="mono task-id">{x.t.id}</span>
-          <span>{x.t.task}</span>
-          <span style={{ color: x.late ? "#A3261B" : "#7A4A00", fontWeight: 700 }}>{dueText(x)}</span>
-          <span className="ai-tag">{x.t.owner_bot_name}</span>
-        </Link>
-      ))}
-    </section>
   );
 }

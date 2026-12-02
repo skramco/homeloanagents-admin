@@ -70,6 +70,7 @@ type DbTaskRow = {
   window_start: string | null;
   due_at: string | null;
   reopened_reason: string | null;
+  status_since?: string | null;
 };
 
 const BASE_COLS =
@@ -85,12 +86,25 @@ export async function doerColumns(): Promise<boolean> {
   doerCache = { at: Date.now(), ok: !r.error };
   return doerCache.ok;
 }
-const taskCols = async () => ((await doerColumns()) ? `${BASE_COLS}, ${DOER_KEYS.join(", ")}` : BASE_COLS);
+let sinceCache: { at: number; ok: boolean } | null = null;
+/** Whether loan_tasks.status_since is there yet (migration 20261202010000_loan_tracking.sql). */
+export async function sinceColumn(): Promise<boolean> {
+  if (sinceCache && Date.now() - sinceCache.at < 60_000) return sinceCache.ok;
+  const r = await getSupabaseAdmin().from("loan_tasks").select("status_since").limit(1);
+  sinceCache = { at: Date.now(), ok: !r.error };
+  return sinceCache.ok;
+}
+const taskCols = async () => {
+  const [doers, since] = await Promise.all([doerColumns(), sinceColumn()]);
+  return [BASE_COLS, doers ? DOER_KEYS.join(", ") : null, since ? "status_since" : null].filter(Boolean).join(", ");
+};
 /** Drops the who-did-it fields when the columns aren't there yet (the event log still has them). */
 const fitPatch = async <T extends Record<string, unknown>>(patch: T): Promise<T> => {
-  if (await doerColumns()) return patch;
+  const [doers, since] = await Promise.all([doerColumns(), sinceColumn()]);
   const out = { ...patch };
-  for (const k of DOER_KEYS) delete out[k];
+  if (!doers) for (const k of DOER_KEYS) delete out[k];
+  if (since && "manual_status" in out) (out as Record<string, unknown>).status_since = new Date().toISOString();
+  if (!since) delete (out as Record<string, unknown>).status_since;
   return out;
 };
 
@@ -116,6 +130,7 @@ function toRow(r: DbTaskRow): TaskRow {
     window_start: r.window_start,
     due_at: r.due_at,
     reopened_reason: r.reopened_reason,
+    status_since: r.status_since ?? null,
   };
 }
 
@@ -212,7 +227,7 @@ export async function saveChecklist(args: {
   if (head.error) return head.error.message;
 
   const prevRows = new Map(previous.rows.map((r) => [r.template_id, r]));
-  const doers = await doerColumns();
+  const [doers, since] = await Promise.all([doerColumns(), sinceColumn()]);
   const events: Record<string, unknown>[] = [];
   const old = previous.facts?.dates ?? {};
   const moved = (["application_date", "closing_date", "funding_date", "lock_expires_at", "le_delivered_at"] as const).filter((k) => previous.facts && old[k] !== checklist.facts.dates[k]);
@@ -254,6 +269,7 @@ export async function saveChecklist(args: {
       nudge_count: prev?.nudge_count ?? 0,
       last_nudge_at: prev?.last_nudge_at ?? null,
       next_nudge_at: x.nudge?.next ?? null,
+      ...(since ? { status_since: was && was === x.status ? prev?.status_since ?? now : now } : {}),
       // Who did the work: kept as recorded, set to Vesta when Vesta's data proved it, cleared on
       // reopen. Every row carries all three, since a batch upsert fills missing keys with null.
       ...(doers

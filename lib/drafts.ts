@@ -6,6 +6,7 @@
  * the Outbound review screen is where a person approves, edits or rejects each one.
  */
 
+import { activeLoan } from "./tasks/stages";
 import { cache } from "react";
 import type { Loan, Role } from "./types";
 import { STAGES } from "./sample-data";
@@ -179,7 +180,7 @@ export type ContextResult = { contexts: LoanContext[]; checked: number; skipped:
 
 /** Active Vesta loans (not funded), up to MAX_LOANS, fetched once per request. */
 export const loadLoanContexts = cache(async (loans: Loan[]): Promise<ContextResult> => {
-  const active = loans.filter((l) => l.source === "vesta" && l.stage < 8);
+  const active = loans.filter((l) => activeLoan(l));
   const batch = active.slice(0, MAX_LOANS);
   const errors: string[] = [];
   const results = await mapLimit(batch, CONCURRENCY, async (loan): Promise<LoanContext | null> => {

@@ -40,3 +40,15 @@ Suggested order (most volume, least risk first): Borrower Concierge, Conditions,
 - Agents, spouses, donors and landlords are followed up by the task's owner. Use **Log a follow-up sent** on the task.
 - After the set number of follow-ups, or when a hard gate is at risk, the task moves to the MLO's queue.
 - State tasks never go to borrowers until compliance (Sentinel) reviews them. No rates, APRs, fee amounts or guaranteed dates appear in any ask.
+
+## Days in stage, loan owners and targets (Dec 2026)
+
+Run `supabase/migrations/20261202010000_loan_tracking.sql` in the Supabase SQL editor. It adds the
+stage and owner columns to `hla_loans`, the `loan_stage_history` table and `loan_tasks.status_since`.
+Until it runs, the Pipeline and Command center work but show "Days not tracked yet".
+
+The first sync after the migration records each loan's current stage. Loans already in Underwriting,
+Origination or Post Closing take their entry date from Vesta (submitted to UW, application date,
+funded date); others count from the first sync and show "≥" until they move to their next stage.
+
+Stage and status targets are on Tasks › Task map and settings (Mark or Lorinn).

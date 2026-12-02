@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { activeLoan } from "@/lib/tasks/stages";
 import { loadLoans } from "@/lib/data";
 import { grokConfigured } from "@/lib/grok";
 import { loadActivity, supabaseConfigured, type TaskStats } from "@/lib/reviews";
@@ -61,7 +62,7 @@ export default async function BotsPage() {
       settings: { enabled: st?.enabled ?? false, autonomy: st?.autonomy ?? "draft", sender_email: st?.sender_email ?? null, notes: st?.notes ?? null, vesta_user_id: st?.vesta_user_id ?? null, vesta_user_name: st?.vesta_user_name ?? null, vesta_prod_user_id: st?.vesta_prod_user_id ?? null, vesta_prod_user_name: st?.vesta_prod_user_name ?? null, updated_by: st?.updated_by ?? null, updated_at: st?.updated_at ?? null },
     };
   });
-  const active = loans.filter((l) => l.source === "vesta" && l.stage < 8).length;
+  const active = loans.filter((l) => activeLoan(l)).length;
   const grok = grokConfigured();
   const bots = [
     {

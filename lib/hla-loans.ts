@@ -9,6 +9,7 @@ import type { Loan } from "./types";
 import type { VestaEnv } from "./vesta/config";
 import { getSupabaseAdmin } from "./supabase/admin";
 import { supabaseConfigured } from "./reviews";
+import { saveTracking } from "./tracking";
 
 export type SyncResult = { ok: true; env: VestaEnv; loans: number } | { ok: false; error: string };
 
@@ -18,6 +19,13 @@ const loanNumber = (l: Loan) => /^#(\S+)/.exec(l.vesta)?.[1] ?? null;
 /** Adds every loan in the pipeline view to the list (and marks it seen now). */
 export async function saveHlaLoans(env: VestaEnv, loans: Loan[]): Promise<SyncResult> {
   if (!supabaseConfigured()) return { ok: false, error: "Supabase isn't configured." };
+  // With the tracking migration: also records each loan's stage (days in stage) and a snapshot.
+  const tracked = await saveTracking(env, loans);
+  if (tracked.ok) {
+    known.clear();
+    return { ok: true, env, loans: loans.filter((l) => vestaId(l)).length };
+  }
+  if (!tracked.missing) return { ok: false, error: tracked.error };
   const now = new Date().toISOString();
   const rows = loans
     .map((l) => ({ id: vestaId(l), n: loanNumber(l) }))

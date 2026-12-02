@@ -1,9 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import type { Loan } from "@/lib/types";
 import { STAGE_SOURCES, STAGES } from "@/lib/sample-data";
+import type { LoanAging } from "@/lib/aging";
+import { VESTA_STAGES } from "@/lib/tasks/stages";
+import { setOwnerAction } from "@/app/(app)/loan-actions";
 import { HEALTH_LABEL } from "@/lib/loan-view";
 import type { LoanTimeline } from "@/lib/timeline";
 import { Timeline } from "./LoanTimeline";
@@ -19,7 +23,54 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Status & conditions" },
 ];
 
-export function LoanFile({ loan: l, vesta, timeline, tasks }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null }) {
+type StageEntry = { stage: string; enteredAt: string; estimated: boolean; leftAt: string | null };
+
+const day = (iso: string | null | undefined) => (iso ? new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" }) : "");
+
+/** One sentence: where the loan is, how long it has been there, what it waits on, the next deadline and the owner. */
+function statusLine(a: LoanAging, next: LoanTasksProps["summary"]["next"] | undefined): string {
+  if (a.offPath) return `${a.offPath} in Vesta.`;
+  const parts: string[] = [];
+  parts.push(a.stageDays !== null ? `In ${a.stageName} ${a.estimated ? "at least " : ""}${a.stageDays} business day${a.stageDays === 1 ? "" : "s"}${a.stageTarget ? ` (target ${a.stageTarget})` : ""}.` : `In ${a.stageName ?? "an unknown stage"}.`);
+  if (a.waiting.who !== "Nothing") parts.push(`Waiting on ${a.waiting.who === "Us" ? "us" : a.waiting.who === "UFF underwriting" ? "UFF underwriting" : `the ${a.waiting.who.toLowerCase()}`}${a.waiting.who === "UFF underwriting" ? "" : ` for ${a.waiting.what.charAt(0).toLowerCase()}${a.waiting.what.slice(1)}`}${a.waiting.since ? ` since ${day(a.waiting.since)}` : ""}.`);
+  else parts.push("Nothing is waiting on anyone right now.");
+  if (next) parts.push(`Next deadline: ${next.task.charAt(0).toLowerCase()}${next.task.slice(1)} by ${day(next.dueDate)}.`);
+  if (a.lockDays !== null && a.lockDays >= 0 && a.lockDays <= 5) parts.push(`Lock expires ${day(a.lockExpires)}.`);
+  parts.push(`Owner: ${a.owner}${a.ownerAssigned ? "" : " (default)"}.`);
+  return parts.join(" ");
+}
+
+function OwnerPicker({ loanId, a, owners }: { loanId: string; a: LoanAging; owners: string[] }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <span className="btn-row" style={{ alignItems: "center", gap: 6 }}>
+      <label htmlFor="loan-owner" className="small muted">Owner</label>
+      <select
+        id="loan-owner"
+        className="input"
+        style={{ maxWidth: 170, minHeight: 36 }}
+        disabled={pending}
+        value={a.ownerAssigned ? a.owner : ""}
+        onChange={(e) => {
+          const v = e.target.value;
+          start(async () => {
+            const r = await setOwnerAction(loanId, v);
+            setMsg(r.ok ? null : r.error);
+            if (r.ok) router.refresh();
+          });
+        }}
+      >
+        <option value="">Default ({a.ownerAssigned ? "by stage" : a.owner})</option>
+        {owners.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+      {msg ? <span className="small late-text">{msg}</span> : null}
+    </span>
+  );
+}
+
+export function LoanFile({ loan: l, vesta, timeline, tasks, aging, history, owners, trackingNote }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null }) {
   const [tab, setTab] = useState<Tab>(tasks ? "tasks" : "timeline");
   const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "tasks" || tasks));
   const consents = [
@@ -50,7 +101,7 @@ export function LoanFile({ loan: l, vesta, timeline, tasks }: { loan: Loan; vest
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(120px, auto))", gap: "4px 24px", fontSize: 12 }}>
             <span className="muted">Rate / lock</span><span className="muted">Target closing</span><span className="muted">Owner</span>
-            <strong>{l.lock}</strong><strong>{l.closing || "Not set"}</strong><strong>{l.owner}</strong>
+            <strong>{l.lock}</strong><strong>{l.closing || "Not set"}</strong><strong>{aging?.owner ?? l.owner}</strong>
           </div>
         </div>
         <div className="btn-row" style={{ alignItems: "center" }}>
@@ -61,20 +112,53 @@ export function LoanFile({ loan: l, vesta, timeline, tasks }: { loan: Loan; vest
           ))}
           <span className={`pill ${l.tridState}`}>TRID: {l.trid}</span>
         </div>
+        {aging && l.source === "vesta" ? (
+          <>
+            <div className="status-line">{statusLine(aging, tasks?.summary.next)}</div>
+            <div className="btn-row" style={{ alignItems: "center", justifyContent: "space-between" }}>
+              {aging.stuck ? <span className="pill attention">Stuck: {aging.stuckWhy}</span> : <span />}
+              {owners ? <OwnerPicker loanId={l.id} a={aging} owners={owners} /> : null}
+            </div>
+            {trackingNote ? <span className="small muted">{trackingNote}</span> : null}
+          </>
+        ) : null}
       </header>
 
-      <div className="tracker">
-        <div className="tracker-inner">
-          {STAGES.map((s, i) => (
-            <div key={s} className={i < l.stage ? "step done" : i === l.stage ? "step current" : "step"}>
-              <div className="step-line"><span className="step-dot" /><span className="step-bar" /></div>
-              <span className="step-name">{s}</span>
-              <span className="small muted" style={{ fontSize: 11 }}>{STAGE_SOURCES[i]}</span>
-              <span style={{ fontSize: 11, color: "var(--ink-700)" }}>{i <= l.stage ? l.dates[i] ?? "" : ""}</span>
-            </div>
-          ))}
+      {l.source === "vesta" ? (
+        <div className="tracker" aria-label="Vesta stages">
+          <div className="tracker-inner">
+            {VESTA_STAGES.slice(0, 9).map((s, i) => {
+              const cur = aging?.stageIndex ?? -1;
+              const h = [...(history ?? [])].reverse().find((x) => x.stage.trim().toLowerCase() === s.name.toLowerCase());
+              return (
+                <div key={s.name} className={i < cur ? "step done" : i === cur ? "step current" : "step"}>
+                  <div className="step-line"><span className="step-dot" /><span className="step-bar" /></div>
+                  <span className="step-name">{s.name}</span>
+                  <span style={{ fontSize: 11, color: "var(--ink-700)" }}>
+                    {h ? `${h.estimated ? "by " : ""}${day(h.enteredAt)}` : i === cur && aging?.enteredAt ? `${aging.estimated ? "by " : ""}${day(aging.enteredAt)}` : ""}
+                  </span>
+                  {i === cur && aging?.stageDays !== null && aging?.stageDays !== undefined ? (
+                    <span className={aging.stageOver ? "late-text" : aging.stageNear ? "risk-text" : "muted"} style={{ fontSize: 11, fontWeight: 700 }}>{aging.stageDays} of {aging.stageTarget ?? "?"} bd</span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="tracker">
+          <div className="tracker-inner">
+            {STAGES.slice(0, 3).map((s, i) => (
+              <div key={s} className={i < l.stage ? "step done" : i === l.stage ? "step current" : "step"}>
+                <div className="step-line"><span className="step-dot" /><span className="step-bar" /></div>
+                <span className="step-name">{s}</span>
+                <span className="small muted" style={{ fontSize: 11 }}>{STAGE_SOURCES[i]}</span>
+                <span style={{ fontSize: 11, color: "var(--ink-700)" }}>{i <= l.stage ? l.dates[i] ?? "" : ""}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="row-wrap">
         <div className="stack" style={{ flex: "999 1 560px", minWidth: 0 }}>
@@ -90,7 +174,7 @@ export function LoanFile({ loan: l, vesta, timeline, tasks }: { loan: Loan; vest
           {tab === "overview" ? (
             <div className="stack">
               <section className="card facts">
-                <div className="fact"><span className="small muted">Stage</span><strong>{STAGES[l.stage]} ({STAGE_SOURCES[l.stage]})</strong></div>
+                <div className="fact"><span className="small muted">Stage</span><strong>{l.source === "vesta" ? aging?.stageName ?? l.vestaStage ?? "Unknown" : `${STAGES[l.stage]} (${STAGE_SOURCES[l.stage]})`}</strong></div>
                 <div className="fact"><span className="small muted">Waiting on</span><strong>{l.waiting}</strong></div>
                 <div className="fact"><span className="small muted">Bot working it now</span><span className="ai-tag">{l.bot}</span><span style={{ fontSize: 13 }}>{l.botNow}</span></div>
               </section>
