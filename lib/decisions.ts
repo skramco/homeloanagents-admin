@@ -15,6 +15,7 @@ import { canApprove, loadPlans, type BotPlan } from "./tasks/plans";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./tasks/map";
 import { ROLE_PEOPLE } from "./tasks/people";
 import { CLEARED, type ComputedTask } from "./tasks/engine";
+import { levelOf, loadLadder, msgKey } from "./autonomy";
 
 export type DecisionKind = "question" | "batch" | "plan" | "signoff" | "fact" | "person" | "escalation" | "stuck" | "failed_send";
 
@@ -182,22 +183,24 @@ export async function loadDecisions(opts: { drafts?: boolean } = {}): Promise<De
         markOnly: d.monitor === "flagged",
       });
     }
+    const ladder = await loadLadder().catch(() => null);
     const byType = new Map<string, Draft[]>();
     for (const d of outbound) byType.set(d.taskType, [...(byType.get(d.taskType) ?? []), d]);
     for (const [type, ds] of byType) {
       const flagged = ds.filter((d) => d.monitor !== "passed").length;
+      const batchOn = ladder ? levelOf(ladder, msgKey(type)) === "batch" : false;
       items.push({
         id: `batch:${type}`,
         kind: "batch",
         loanId: null,
         loanName: `${ds.length} ${type.toLowerCase()}${ds.length === 1 ? "" : "s"}`,
-        title: `${ds.length - flagged} passed compliance${flagged ? `, ${flagged} need one-by-one review` : ""}`,
+        title: batchOn ? `${ds.length - flagged} passed compliance${flagged ? `, ${flagged} need one-by-one review` : ""}` : "On one-by-one review: read each before it goes out",
         detail: null,
         at: null,
         owner: "Processor 2",
         people: ["Processor 1", "Processor 2", ...ADMINS],
-        href: `/decisions?kind=batch&type=${encodeURIComponent(type)}`,
-        action: "Start batch",
+        href: batchOn ? `/decisions?kind=batch&type=${encodeURIComponent(type)}` : "/inbox?tab=send",
+        action: batchOn ? "Start batch" : "Review one by one",
         overSla: false,
         hardGate: false,
         markOnly: false,

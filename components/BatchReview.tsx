@@ -89,6 +89,15 @@ export function BatchReview({ type, drafts, loanNames, sendEnabled, allowed, pol
       router.refresh();
     });
 
+  if (!allowed) {
+    return (
+      <section className="card">
+        <h2>{type}: one by one</h2>
+        <span className="muted small">{policyNote ?? "This message type isn't on batch review."} <Link href="/inbox?tab=send">Open the one-by-one queue</Link></span>
+      </section>
+    );
+  }
+
   if (!clean.length) {
     return (
       <section className="card">
@@ -107,7 +116,6 @@ export function BatchReview({ type, drafts, loanNames, sendEnabled, allowed, pol
       <span className="small muted">
         {drafts.length} drafted today. {clean.length} passed the Compliance monitor{held ? `; ${held} with pricing, lock or a problem stay in the one-by-one queue` : ""}. Check {sample.length} picked at random. If every one is right, approve the other {rest.length} in one go. If any is wrong, the batch goes back to one-by-one review.
       </span>
-      {policyNote ? <div className="banner warn">{policyNote}</div> : null}
       <div className="sample-grid" aria-label="Sample">
         {sample.map((d, i) => (
           <span key={d.id} className={`sample-dot ${state[d.id] ?? "todo"}${i === idx && !done && !failed ? " now" : ""}`}>
@@ -123,8 +131,7 @@ export function BatchReview({ type, drafts, loanNames, sendEnabled, allowed, pol
         <div className="stack" style={{ gap: 8 }}>
           <span>All {sample.length} samples were right.</span>
           <div className="btn-row" style={{ alignItems: "center" }}>
-            <button type="button" className="btn primary" disabled={pending || !allowed} onClick={sendRest}>{progress ?? `Approve${sendEnabled ? " and send" : ""} the other ${rest.length}`}</button>
-            {!allowed ? <span className="small muted">Batch approval is off. Use the one-by-one queue.</span> : null}
+            <button type="button" className="btn primary" disabled={pending} onClick={sendRest}>{progress ?? `Approve${sendEnabled ? " and send" : ""} the other ${rest.length}`}</button>
           </div>
         </div>
       ) : cur ? (

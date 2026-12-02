@@ -9,6 +9,7 @@ import { loadLoans } from "@/lib/data";
 import { sendInfo } from "@/lib/send";
 import { canApprove, loadPlans, type BotPlan } from "@/lib/tasks/plans";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
+import { levelOf, loadLadder, msgKey, planKey } from "@/lib/autonomy";
 
 /**
  * Decisions: every message, bot plan, sign-off, fact, escalation and stuck loan that needs a
@@ -22,7 +23,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: Pr
   const me = session?.name ?? "Mark";
   const who = sp.who === "mine" ? "mine" : "everyone";
   const kind = KINDS.find((k) => k === sp.kind) ?? null;
-  const [d, { loans }] = await Promise.all([loadDecisions(), loadLoans()]);
+  const [d, { loans }, ladder] = await Promise.all([loadDecisions(), loadLoans(), loadLadder()]);
   const loanNames = Object.fromEntries(loans.map((l) => [l.id, l.name]));
   const batchType = kind === "batch" && sp.type ? sp.type : null;
   let plansView: { open: PlanView[]; recent: PlanView[] } | null = null;
@@ -34,6 +35,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: Pr
       task: TEMPLATE_BY_ID.get(p.template_id)?.task ?? "",
       botName: BOT_BY_ID.get(p.bot)?.name ?? p.bot,
       canApprove: Boolean(session && canApprove(session.name, p)),
+      batchOk: levelOf(ladder, planKey(p.bot, p.template_id)) === "batch",
     });
     plansView = { open: d.plans.map(view), recent: done.plans.map(view) };
   }
@@ -67,7 +69,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: Pr
         })}
       </div>
       {batchType ? (
-        <BatchReview type={batchType} drafts={d.drafts.outbound.filter((x) => x.taskType === batchType)} loanNames={loanNames} sendEnabled={sendInfo().enabled} allowed={true} policyNote={null} />
+        <BatchReview type={batchType} drafts={d.drafts.outbound.filter((x) => x.taskType === batchType)} loanNames={loanNames} sendEnabled={sendInfo().enabled} allowed={levelOf(ladder, msgKey(batchType)) === "batch"} policyNote={`${batchType} is on one-by-one review. Mark can move it to batch review on Bots, Console, once its score qualifies.`} />
       ) : null}
       {plansView ? <PlanQueue open={plansView.open} recent={plansView.recent} /> : null}
       {plansView || batchType ? null : <section className="card" style={{ gap: 4 }}>

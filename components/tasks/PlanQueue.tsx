@@ -19,7 +19,7 @@ const STATUS: Record<BotPlan["status"], { label: string; tone: string }> = {
   expired: { label: "Not run", tone: "muted" },
 };
 
-export type PlanView = BotPlan & { loanName: string; task: string; botName: string; canApprove: boolean };
+export type PlanView = BotPlan & { loanName: string; task: string; botName: string; canApprove: boolean; batchOk?: boolean };
 
 const VERB: Record<string, string> = { GET: "Read", POST: "Create", PUT: "Set", PATCH: "Update" };
 const label = (k: string) => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]/g, " ").toLowerCase();
@@ -37,7 +37,7 @@ function plainStep(st: BotPlan["steps"][number]): string {
 
 export function PlanQueue({ open, recent }: { open: PlanView[]; recent: PlanView[] }) {
   const groups = new Map<string, PlanView[]>();
-  for (const p of open) if (p.canApprove) groups.set(`${p.bot}:${p.template_id}`, [...(groups.get(`${p.bot}:${p.template_id}`) ?? []), p]);
+  for (const p of open) if (p.canApprove && p.batchOk) groups.set(`${p.bot}:${p.template_id}`, [...(groups.get(`${p.bot}:${p.template_id}`) ?? []), p]);
   return (
     <div className="stack">
       <div className="card stack" style={{ gap: 10 }}>

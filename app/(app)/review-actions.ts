@@ -9,6 +9,7 @@ import { currentVestaEnv } from "@/lib/vesta/config";
 import type { ReviewOutcome } from "@/components/Workspace";
 import { deliver, sendBlocker } from "@/lib/send";
 import { recordNudges } from "@/lib/tasks/store";
+import { levelOf, loadLadder, msgKey, stepBack } from "@/lib/autonomy";
 
 export type ReviewResult = { ok: true; saved: boolean; sent?: boolean; note?: string } | { ok: false; error: string };
 
@@ -64,6 +65,10 @@ export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBo
   // How it was reviewed (migration 20261202020000_draft_queue.sql); ignored until it runs.
   if (opts.mode || opts.category) {
     await db.from("outbound_messages").update({ review_mode: opts.mode ?? "single", reject_category: outcome === "rejected" ? opts.category ?? null : null }).eq("id", draft.id).then(() => undefined, () => undefined);
+  }
+  // The ladder steps back on its own: a wrong spot-check sample, or any rejection.
+  if ((opts.mode === "sample" && outcome !== "approved") || outcome === "rejected") {
+    await stepBack(msgKey(draft.taskType), opts.mode === "sample" ? `A spot-check sample was ${outcome === "rejected" ? "wrong" : "edited"} (${reviewer})` : `A message was rejected (${reviewer}): ${opts.category ?? reason ?? "no reason"}`);
   }
   if (outcome === "rejected") return { ok: true, saved: true };
 
@@ -151,6 +156,10 @@ export async function approveBatch(drafts: Draft[], sampleIds: string[]): Promis
   if (!session) return { ok: false, error: "Your session ended. Sign in again." };
   if (!sampleIds.length) return { ok: false, error: "Check the sample first." };
   if (drafts.length > 25) return { ok: false, error: "Send at most 25 at a time." };
+  const types = Array.from(new Set(drafts.map((d) => d.taskType)));
+  const ladder = await loadLadder();
+  const off = types.filter((t) => levelOf(ladder, msgKey(t)) !== "batch");
+  if (off.length) return { ok: false, error: `${off.join(", ")} is on one-by-one review. Mark can move it up on the Bots page once its score qualifies.` };
   if (supabaseConfigured()) {
     const { data, error } = await getSupabaseAdmin().from("outbound_messages").select("id, outcome").in("id", sampleIds);
     if (error) return { ok: false, error: `Couldn't check the sample: ${error.message}` };

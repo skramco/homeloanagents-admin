@@ -229,3 +229,10 @@ a.queue-row:hover { background: var(--emerald-50); }
 .sample-dot.now { border: 2px solid var(--accent); }
 .email-preview { white-space: pre-wrap; border: 1px solid var(--line); border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.5; background: #FDFCF9; max-height: 420px; overflow: auto; }
 kbd { font-family: var(--font-mono, monospace); font-size: 11px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fff; }
+
+/* Autonomy ladder */
+.trow.ladder { grid-template-columns: minmax(200px, 1.6fr) minmax(150px, 1fr) minmax(150px, 1fr) 130px minmax(150px, 1.2fr) minmax(170px, 1fr); padding: 10px 4px; }
+.ladder-dots { display: inline-flex; gap: 3px; }
+.ladder-dots .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--emerald-700, #1F7A55); }
+.ladder-dots .dot.bad { background: #A3261B; }
+@media (max-width: 900px) { .trow.ladder { grid-template-columns: 1fr; gap: 4px; } .trow.ladder.head { display: none; } }
