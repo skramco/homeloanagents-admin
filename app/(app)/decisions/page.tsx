@@ -3,6 +3,12 @@ import { cookies } from "next/headers";
 import { NowRow } from "@/components/DecisionRow";
 import { isMine, KIND_LABEL, loadDecisions, type DecisionKind } from "@/lib/decisions";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
+import { BatchReview } from "@/components/BatchReview";
+import { PlanQueue, type PlanView } from "@/components/tasks/PlanQueue";
+import { loadLoans } from "@/lib/data";
+import { sendInfo } from "@/lib/send";
+import { canApprove, loadPlans, type BotPlan } from "@/lib/tasks/plans";
+import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
 
 /**
  * Decisions: every message, bot plan, sign-off, fact, escalation and stuck loan that needs a
@@ -10,13 +16,27 @@ import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
  */
 const KINDS: DecisionKind[] = ["question", "batch", "plan", "signoff", "fact", "person", "escalation", "stuck", "failed_send"];
 
-export default async function DecisionsPage({ searchParams }: { searchParams: Promise<{ kind?: string; who?: string }> }) {
+export default async function DecisionsPage({ searchParams }: { searchParams: Promise<{ kind?: string; who?: string; type?: string }> }) {
   const sp = await searchParams;
   const session = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
   const me = session?.name ?? "Mark";
   const who = sp.who === "mine" ? "mine" : "everyone";
   const kind = KINDS.find((k) => k === sp.kind) ?? null;
-  const d = await loadDecisions();
+  const [d, { loans }] = await Promise.all([loadDecisions(), loadLoans()]);
+  const loanNames = Object.fromEntries(loans.map((l) => [l.id, l.name]));
+  const batchType = kind === "batch" && sp.type ? sp.type : null;
+  let plansView: { open: PlanView[]; recent: PlanView[] } | null = null;
+  if (kind === "plan") {
+    const done = await loadPlans({ open: false, limit: 30 }).catch(() => ({ available: false, plans: [] as BotPlan[] }));
+    const view = (p: BotPlan): PlanView => ({
+      ...p,
+      loanName: loanNames[p.loan_ref] ?? p.loan_ref,
+      task: TEMPLATE_BY_ID.get(p.template_id)?.task ?? "",
+      botName: BOT_BY_ID.get(p.bot)?.name ?? p.bot,
+      canApprove: Boolean(session && canApprove(session.name, p)),
+    });
+    plansView = { open: d.plans.map(view), recent: done.plans.map(view) };
+  }
   const scoped = who === "mine" ? d.items.filter((i) => isMine(i, me)) : d.items;
   const shown = kind ? scoped.filter((i) => i.kind === kind) : scoped;
   const href = (o: { kind?: string | null; who?: string }) => {
@@ -46,11 +66,15 @@ export default async function DecisionsPage({ searchParams }: { searchParams: Pr
           return n ? <Link key={k} href={href({ kind: k })} className="chip" aria-pressed={kind === k}>{KIND_LABEL[k]} <strong>{n}</strong></Link> : null;
         })}
       </div>
-      <section className="card" style={{ gap: 4 }}>
+      {batchType ? (
+        <BatchReview type={batchType} drafts={d.drafts.outbound.filter((x) => x.taskType === batchType)} loanNames={loanNames} sendEnabled={sendInfo().enabled} allowed={true} policyNote={null} />
+      ) : null}
+      {plansView ? <PlanQueue open={plansView.open} recent={plansView.recent} /> : null}
+      {plansView || batchType ? null : <section className="card" style={{ gap: 4 }}>
         <span className="section-label">{kind ? KIND_LABEL[kind] : "Everything"} · {shown.length}</span>
         {shown.length === 0 ? <span className="muted small">Nothing waiting here.</span> : null}
         {shown.map((i) => <NowRow key={i.id} i={i} />)}
-      </section>
+      </section>}
     </div>
   );
 }

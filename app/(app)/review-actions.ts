@@ -16,7 +16,9 @@ export type ReviewResult = { ok: true; saved: boolean; sent?: boolean; note?: st
  * Records a person's decision on a draft. The reviewer is the signed-in person, and the
  * Compliance monitor runs again on the text as approved, so an edit can't slip pricing past Mark.
  */
-export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBody: string, reason?: string): Promise<ReviewResult> {
+export type ReviewMode = "single" | "sample" | "batch";
+
+export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBody: string, reason?: string, opts: { mode?: ReviewMode; category?: string } = {}): Promise<ReviewResult> {
   const session = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) return { ok: false, error: "Your session ended. Sign in again." };
   const reviewer = session.name;
@@ -58,6 +60,10 @@ export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBo
     if (error.code === "23505") return { ok: false, error: "Someone already reviewed this draft." };
     if (missingTable(error)) return { ok: true, saved: false };
     return { ok: false, error: `Couldn't save the review: ${error.message}` };
+  }
+  // How it was reviewed (migration 20261202020000_draft_queue.sql); ignored until it runs.
+  if (opts.mode || opts.category) {
+    await db.from("outbound_messages").update({ review_mode: opts.mode ?? "single", reject_category: outcome === "rejected" ? opts.category ?? null : null }).eq("id", draft.id).then(() => undefined, () => undefined);
   }
   if (outcome === "rejected") return { ok: true, saved: true };
 
@@ -131,4 +137,40 @@ export async function writeWithGrokNow(drafts: Draft[]): Promise<{ ok: true; dra
   if (!session) return { ok: false, error: "Your session ended. Sign in again." };
   if (!Array.isArray(drafts) || drafts.length > 5) return { ok: false, error: "Ask for at most 5 drafts at a time." };
   return { ok: true, drafts: await Promise.all(drafts.map((d) => writeDraft(d))) };
+}
+
+export type BatchResult = { ok: true; approved: number; sent: number; notes: string[] } | { ok: false; error: string };
+
+/**
+ * Approves the rest of a batch after its spot-check sample. Refuses unless every sampled draft
+ * was approved by a person first (a rejected sample sends the batch back to one-by-one review),
+ * and only takes drafts that passed the Compliance monitor. Call it with up to 25 drafts at a time.
+ */
+export async function approveBatch(drafts: Draft[], sampleIds: string[]): Promise<BatchResult> {
+  const session = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!session) return { ok: false, error: "Your session ended. Sign in again." };
+  if (!sampleIds.length) return { ok: false, error: "Check the sample first." };
+  if (drafts.length > 25) return { ok: false, error: "Send at most 25 at a time." };
+  if (supabaseConfigured()) {
+    const { data, error } = await getSupabaseAdmin().from("outbound_messages").select("id, outcome").in("id", sampleIds);
+    if (error) return { ok: false, error: `Couldn't check the sample: ${error.message}` };
+    const rows = (data ?? []) as { id: string; outcome: string }[];
+    if (rows.some((r) => r.outcome !== "approved")) return { ok: false, error: "A sample was rejected or needed an edit, so this batch goes back to one-by-one review." };
+    if (rows.length < sampleIds.length) return { ok: false, error: "Finish checking the sample first." };
+  }
+  const notes: string[] = [];
+  let approved = 0;
+  let sent = 0;
+  const clean = drafts.filter((d) => d.monitor === "passed" && !sampleIds.includes(d.id));
+  for (let i = 0; i < clean.length; i += 4) {
+    const results = await Promise.all(clean.slice(i, i + 4).map((d) => submitReview(d, "approved", d.body, undefined, { mode: "batch" })));
+    for (const r of results) {
+      if (r.ok) {
+        approved += 1;
+        if (r.sent) sent += 1;
+        if (r.note) notes.push(r.note);
+      } else notes.push(r.error);
+    }
+  }
+  return { ok: true, approved, sent, notes: Array.from(new Set(notes)).slice(0, 5) };
 }

@@ -222,3 +222,10 @@ a.queue-row:hover { background: var(--emerald-50); }
 .headline { font-size: 26px; margin: 0; letter-spacing: -0.01em; }
 .status-line { font-size: 16px; line-height: 1.5; background: var(--emerald-50); border: 1px solid var(--emerald-100); border-radius: 10px; padding: 12px 14px; }
 @media (max-width: 720px) { .now-row { grid-template-columns: 1fr; gap: 4px; } }
+.sample-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.sample-dot { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; background: #fff; }
+.sample-dot.ok { background: var(--emerald-50); border-color: var(--emerald-100); }
+.sample-dot.wrong { background: #FBE3DF; border-color: #F0B8AF; }
+.sample-dot.now { border: 2px solid var(--accent); }
+.email-preview { white-space: pre-wrap; border: 1px solid var(--line); border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.5; background: #FDFCF9; max-height: 420px; overflow: auto; }
+kbd { font-family: var(--font-mono, monospace); font-size: 11px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fff; }

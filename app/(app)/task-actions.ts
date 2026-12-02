@@ -229,6 +229,19 @@ export async function proposePlanAction(loanRef: string, templateId: string): Pr
   return done(loanRef, r, "The bot wrote its plan. Review it in Inbox, Bot plans.");
 }
 
+/** OKs several plans of the same kind; each still runs and is logged on its own. */
+export async function decidePlansAction(ids: string[]): Promise<ActionResult> {
+  if (ids.length > 20) return { ok: false, error: "OK at most 20 at a time." };
+  let ran = 0;
+  const errors: string[] = [];
+  for (const id of ids) {
+    const r = await decidePlanAction(id, "approve");
+    if (r.ok) ran += 1;
+    else errors.push(r.error);
+  }
+  return errors.length && !ran ? { ok: false, error: errors[0] } : { ok: true, note: `${ran} of ${ids.length} ran.${errors.length ? ` ${Array.from(new Set(errors)).slice(0, 2).join(" · ")}` : ""}` };
+}
+
 export async function decidePlanAction(id: string, decision: "approve" | "reject", reason = ""): Promise<ActionResult> {
   const me = await who();
   if (!me) return { ok: false, error: "Your session ended. Sign in again." };
