@@ -6,6 +6,7 @@
 import { getSupabaseAdmin } from "./supabase/admin";
 import { supabaseConfigured } from "./reviews";
 import type { Inbound } from "./drafts";
+import { confusionOf } from "./confusion";
 
 export type TimelineItem = {
   at: string;
@@ -16,6 +17,10 @@ export type TimelineItem = {
   title: string;
   text: string;
   status?: { label: string; tone: "ok" | "waiting" | "attention" | "info" | "muted" };
+  /** For a borrower message that reads as confused: why. */
+  flag?: string | null;
+  /** For our message: whether it reached the borrower (or will once sending is on). */
+  outgoing?: boolean;
 };
 
 export type LoanTimeline = {
@@ -66,7 +71,7 @@ export async function loadLoanTimeline(loanRef: string, vestaLoanId: string | nu
     const channel = r.channel === "sms" ? "Text" : "Email";
     if (r.in_reply_to?.text) {
       const q = r.in_reply_to;
-      items.push({ at: q.at, kind: "question", actor: q.from, channel: q.channel, title: q.subject || `${q.channel} from the borrower`, text: clip(q.text) });
+      items.push({ at: q.at, kind: "question", actor: q.from, channel: q.channel, title: q.subject || `${q.channel} from the borrower`, text: clip(q.text), flag: confusionOf(q.text) });
     }
     items.push({
       at: r.sent_at ?? r.reviewed_at,
@@ -76,6 +81,7 @@ export async function loadLoanTimeline(loanRef: string, vestaLoanId: string | nu
       title: r.subject || r.task_type,
       text: clip(r.final_body ?? r.draft_body) + (r.reject_reason ? `\n\nWhy rejected: ${r.reject_reason}` : "") + (r.send_error ? `\n\nSend error: ${r.send_error}` : ""),
       status: sendStatus(r),
+      outgoing: r.outcome !== "rejected",
     });
     if (r.send_status === "sent" && !(r.task_type in lastSent)) lastSent[r.task_type] = r.sent_at ?? r.reviewed_at;
   }

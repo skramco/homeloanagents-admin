@@ -50,6 +50,8 @@ export function Timeline({ loan: l, t }: { loan: Loan; t: LoanTimeline }) {
         ))}
       </section>
 
+      <BorrowerThread t={t} />
+
       <section className="card" style={{ gap: 0 }}>
         <h2 style={{ marginBottom: 4 }}>Timeline</h2>
         <span className="small muted" style={{ marginBottom: 10 }}>Every borrower question, every bot message a person reviewed, and every Vesta change, newest first.</span>
@@ -71,5 +73,35 @@ export function Timeline({ loan: l, t }: { loan: Loan; t: LoanTimeline }) {
         ))}
       </section>
     </div>
+  );
+}
+
+/**
+ * The conversation as the borrower saw it, oldest first: what we sent and what they wrote back.
+ * Rejected drafts are left out because they never reached the borrower. A reply that reads as
+ * confused is flagged, so a person can fix the message type that caused it.
+ */
+function BorrowerThread({ t }: { t: LoanTimeline }) {
+  const items = t.items.filter((x) => x.kind === "question" || (x.kind === "message" && x.outgoing)).slice().reverse();
+  const flagged = items.filter((x) => x.flag).length;
+  return (
+    <section className="card" style={{ gap: 8 }}>
+      <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+        <h2 style={{ marginBottom: 0 }}>Borrower thread</h2>
+        {flagged ? <span className="pill attention">{flagged} confused repl{flagged === 1 ? "y" : "ies"}</span> : null}
+      </div>
+      <span className="small muted">What the borrower received and wrote back, oldest first.</span>
+      {items.length === 0 ? <span className="muted small">No messages with this borrower yet.</span> : null}
+      <div className="thread">
+        {items.map((x, i) => (
+          <div key={i} className={`bubble ${x.kind === "question" ? "them" : "us"}${x.flag ? " flagged" : ""}`}>
+            <span className="small muted">{x.kind === "question" ? `Borrower · ${x.channel}` : `${x.title} · ${x.channel}`} · {when(x.at)}</span>
+            <span style={{ whiteSpace: "pre-line" }}>{x.text.split("\n\nWhy rejected")[0]}</span>
+            {x.flag ? <span className="small" style={{ color: "#A3261B", fontWeight: 600 }}>Reads as confused: {x.flag}</span> : null}
+            {x.kind === "message" && x.status && x.status.tone !== "ok" ? <span className="small muted">{x.status.label}</span> : null}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

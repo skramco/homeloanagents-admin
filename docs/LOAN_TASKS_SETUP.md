@@ -52,3 +52,10 @@ Origination or Post Closing take their entry date from Vesta (submitted to UW, a
 funded date); others count from the first sync and show "≥" until they move to their next stage.
 
 Stage and status targets are on Tasks › Task map and settings (Mark or Lorinn).
+
+## Draft queue, autonomy ladder, reports and digest (Dec 2 2026)
+
+- Run `supabase/migrations/20261202020000_draft_queue.sql`. The `drafts-build` Netlify function (every 10 minutes) then drafts each active loan's daily update in the background, so Decisions and the Inbox read stored drafts instead of calling Vesta on page load.
+- Autonomy ladder (Bots, Console): every message type and bot plan kind starts at one-by-one review. Once it has 20 reviews in 30 days, 95% right as written and a clean last 10, Mark can move it to batch review (spot-check a random sample, approve the rest). A wrong sample, a rejection or a failed plan steps it back automatically. There is no automatic rung (Mark, Dec 2 2026). Stored in `task_settings` key `ladder`; no migration needed.
+- Reports page: days per stage, decision waits, work per day, bot accuracy, confused borrower replies.
+- Daily digest at 7 AM Pacific (`daily-digest` Netlify function, runs 14:00 and 15:00 UTC; the app sends only in the 7 o'clock hour, once a day). Set `DIGEST_TO` to a comma-separated list of staff addresses to switch it on. Only addresses at `DIGEST_DOMAINS` (default `homeloanagents.com,skramco.com`) receive it. Uses `RESEND_API_KEY` and `RESEND_FROM`. Preview it at the bottom of Reports.

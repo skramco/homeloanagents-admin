@@ -236,3 +236,12 @@ kbd { font-family: var(--font-mono, monospace); font-size: 11px; border: 1px sol
 .ladder-dots .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--emerald-700, #1F7A55); }
 .ladder-dots .dot.bad { background: #A3261B; }
 @media (max-width: 900px) { .trow.ladder { grid-template-columns: 1fr; gap: 4px; } .trow.ladder.head { display: none; } }
+.trow.report { grid-template-columns: minmax(140px, 1.4fr) minmax(110px, 1fr) 80px 110px 80px 120px; padding: 8px 4px; }
+@media (max-width: 700px) { .trow.report { grid-template-columns: 1fr 1fr; } .trow.report.head { display: none; } }
+/* Borrower thread */
+.thread { display: flex; flex-direction: column; gap: 8px; }
+.bubble { display: flex; flex-direction: column; gap: 4px; max-width: 78%; padding: 10px 12px; border-radius: 12px; font-size: 13px; }
+.bubble.us { align-self: flex-end; background: var(--emerald-50, #EAF6F0); border: 1px solid #CDE8DA; }
+.bubble.them { align-self: flex-start; background: #F6F3EC; border: 1px solid #E6E0D3; }
+.bubble.flagged { border-color: #C2412F; box-shadow: 0 0 0 1px #C2412F inset; }
+@media (max-width: 700px) { .bubble { max-width: 100%; } }
