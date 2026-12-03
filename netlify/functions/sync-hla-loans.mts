@@ -1,4 +1,5 @@
-// Every 15 minutes: refresh the HLA loan list in Supabase from the HLA pipeline view.
+// Every 30 minutes: the pipeline sync. Reads the HLA pipeline view, saves it in Supabase for pages
+// and the other jobs, and refetches details only for loans that changed.
 // The work happens in the app's /api/cron/sync-loans route; this only triggers it.
 export default async () => {
   const base = process.env.URL;
@@ -11,4 +12,4 @@ export default async () => {
   console.log(`sync-hla-loans: ${res.status} ${(await res.text()).slice(0, 200)}`);
 };
 
-export const config = { schedule: "*/15 * * * *" };
+export const config = { schedule: "*/30 * * * *" };

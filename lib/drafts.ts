@@ -13,6 +13,7 @@ import { cache } from "react";
 import type { Loan, Role } from "./types";
 import { STAGES } from "./sample-data";
 import { getJson } from "./vesta/loan";
+import { loadCachedDetails, vestaIdOfLoan } from "./vesta/loan-cache";
 import { grokConfigured, writeWithGrok, type Written } from "./grok";
 import { buildChecklist } from "./tasks/engine";
 import { applyOverrides, factsFromVestaLoan } from "./tasks/facts";
@@ -196,9 +197,35 @@ export async function contextsFor(batch: Loan[], env?: VestaEnv): Promise<{ cont
   return { contexts: results.filter((r): r is LoanContext => r !== null), errors };
 }
 
-/** Active Vesta loans (not funded), up to MAX_LOANS, fetched once per request. */
+/**
+ * The same contexts from the saved copy the pipeline sync keeps (no Vesta calls), with when each
+ * was fetched. Loans with no copy yet are left out. Null when the copy table isn't there.
+ */
+export async function cachedContexts(loans: Loan[], env: VestaEnv): Promise<{ contexts: LoanContext[]; fetchedAt: Map<string, string>; missing: number } | null> {
+  const read = await loadCachedDetails(env, loans.map(vestaIdOfLoan));
+  if (!read.available) return null;
+  const contexts: LoanContext[] = [];
+  const fetchedAt = new Map<string, string>();
+  for (const loan of loans) {
+    const c = read.byId.get(vestaIdOfLoan(loan));
+    if (!c) continue;
+    contexts.push({ loan, vLoan: c.loan, conditions: openConditions(c.conditions) });
+    fetchedAt.set(loan.id, c.fetchedAt);
+  }
+  return { contexts, fetchedAt, missing: loans.length - contexts.length };
+}
+
+/**
+ * Active Vesta loans (not funded), once per request: from the saved copy when there is one
+ * (every active loan, no Vesta calls), else fetched from Vesta for the first MAX_LOANS.
+ */
 export const loadLoanContexts = cache(async (loans: Loan[]): Promise<ContextResult> => {
   const active = loans.filter((l) => activeLoan(l));
+  const saved = await cachedContexts(active, await currentVestaEnv());
+  if (saved) {
+    const errors = saved.missing ? [`${saved.missing} active loan${saved.missing === 1 ? " has" : "s have"} no saved Vesta details yet; the pipeline sync fetches them within 30 minutes`] : [];
+    return { contexts: saved.contexts, checked: saved.contexts.length, skipped: saved.missing, errors };
+  }
   const batch = active.slice(0, MAX_LOANS);
   const { contexts, errors } = await contextsFor(batch);
   return { contexts, checked: batch.length, skipped: active.length - batch.length, errors };

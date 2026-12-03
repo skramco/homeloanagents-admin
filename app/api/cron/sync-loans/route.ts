@@ -1,15 +1,16 @@
 /**
- * Refreshes the HLA loan list from the HLA pipeline view (one Vesta call per page of 50).
- * Called every 15 minutes by netlify/functions/sync-hla-loans.mts with CRON_SECRET.
+ * The pipeline sync (lib/vesta/sync.ts): reads the HLA pipeline view (one Vesta call per page of
+ * 50), saves it for pages and the other jobs, and refetches details only for loans that changed.
+ * Called every 30 minutes by netlify/functions/sync-hla-loans.mts with CRON_SECRET.
  */
 
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { backgroundVestaEnv } from "@/lib/vesta/view-settings";
-import { saveHlaLoans } from "@/lib/hla-loans";
-import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
+import { syncPipeline } from "@/lib/vesta/sync";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function authorized(req: Request): boolean {
   const secret = process.env.CRON_SECRET;
@@ -21,8 +22,6 @@ function authorized(req: Request): boolean {
 export async function POST(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const env = await backgroundVestaEnv();
-  const vesta = await loadVestaPipelineFor(env);
-  if (vesta.error) return NextResponse.json({ ok: false, error: vesta.error }, { status: 502 });
-  const r = await saveHlaLoans(env, vesta.loans);
-  return NextResponse.json(r, { status: r.ok ? 200 : 500 });
+  const r = await syncPipeline(env);
+  return NextResponse.json(r, { status: r.ok ? 200 : 502 });
 }

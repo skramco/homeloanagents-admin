@@ -36,6 +36,8 @@ export type VestaLoanDetail = {
   errors: string[];
   /** The full Vesta loan, server-side only (for the task engine). Strip before passing to the browser. */
   raw?: Json | null;
+  /** The conditions as Vesta sent them, server-side only (saved for the draft builder). Strip before passing to the browser. */
+  rawConditions?: unknown[] | null;
 };
 
 // Never shown, even though the processors can see them in Vesta.
@@ -300,5 +302,6 @@ export async function loadVestaLoanDetail(vestaLoanId: string): Promise<VestaLoa
   } else if (docR.status === "rejected") errors.push(`Documents: ${why(docR)}`);
 
   const raw = loanR.status === "fulfilled" && isObj(loanR.value) ? loanR.value : null;
-  return { ...base, conditions, documents, errors, raw };
+  const rawConditions = condR.status === "fulfilled" && Array.isArray(condR.value) ? (condR.value as unknown[]) : null;
+  return { ...base, conditions, documents, errors, raw, rawConditions };
 }

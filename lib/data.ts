@@ -4,7 +4,9 @@ import { after } from "next/server";
 import { saveHlaLoans } from "./hla-loans";
 import type { VestaEnv } from "./vesta/config";
 import type { Loan } from "./types";
-import { loadVestaPipeline, type VestaPipelineResult } from "./vesta/pipeline";
+import { loadVestaPipelineFor, type VestaPipelineResult } from "./vesta/pipeline";
+import { loadSyncedPipeline } from "./vesta/sync";
+import { currentVestaEnv } from "./vesta/config";
 import { getSupabaseAdmin, type CallLeadRow } from "./supabase/admin";
 import { loadHidden, type HiddenItems } from "./archive";
 
@@ -100,9 +102,10 @@ export async function loadLeadsForManager(): Promise<{ active: ManagedLead[]; ar
 }
 
 /** Real voice-agent leads (newest first), then real loan files from the Vesta pipeline view. */
-// cache(): the layout and the page both load loans; this makes it one Vesta call per request.
-// Page loads already fetch the HLA pipeline view, so they also refresh the HLA loan list
-// (at most every 10 minutes per server), after the page has been sent.
+// Pages read the copy the 30-minute pipeline sync saved (lib/vesta/sync.ts), so a page view
+// makes no Vesta call. Only without a fresh copy of the view in use do they read Vesta, and
+// then they also refresh the HLA loan list (at most every 10 minutes per server).
+// cache(): the layout and the page both load loans; this makes it one load per request.
 let lastSaved = 0;
 function rememberHlaLoans(env: VestaEnv, loans: Loan[]) {
   if (Date.now() - lastSaved < 10 * 60_000) return;
@@ -118,8 +121,15 @@ function rememberHlaLoans(env: VestaEnv, loans: Loan[]) {
 }
 
 export const loadLoans = cache(async (): Promise<LoadedLoans> => {
-  const [leads, vesta] = await Promise.all([loadCallLeads(), loadVestaPipeline()]);
-  if (!vesta.error && vesta.loans.length) rememberHlaLoans(vesta.env, vesta.loans);
+  const env = await currentVestaEnv();
+  const pipeline = async (): Promise<VestaPipelineResult> => {
+    const synced = await loadSyncedPipeline(env);
+    if (synced) return synced;
+    const live = await loadVestaPipelineFor(env);
+    if (!live.error && live.loans.length) rememberHlaLoans(live.env, live.loans);
+    return live;
+  };
+  const [leads, vesta] = await Promise.all([loadCallLeads(), pipeline()]);
   return { loans: [...leads.loans, ...vesta.loans], liveCount: leads.loans.length, liveError: leads.error, vesta };
 });
 

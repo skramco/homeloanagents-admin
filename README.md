@@ -47,6 +47,10 @@ Environment variables (see `.env.example`):
 
 The bar under the pilot banner picks which Vesta environment the app calls. It defaults to **BETA**, only Mark can switch to **PROD** (with a confirm), the bar turns red while PROD is on, and the choice resets to BETA when the 12-hour session ends. Server code calls Vesta through `vestaFetch()` in `lib/vesta/config.ts`, which adds `Authorization: Token …` and `X-Api-Version` like the Pro Portal does. Tokens never reach the browser.
 
+## Vesta calls
+
+Only the pipeline sync reads Vesta on a schedule (every 30 minutes, `lib/vesta/sync.ts`): one call per 50 loans in the pipeline view, plus two calls (loan and conditions) for each active loan that changed since its last fetch. A loan counts as changed when the view's "Last updated any" date moved, a webhook event arrived for it, or its saved copy is a week old (6 hours if the view has no update date). Pages, the draft builder, the task sweep and the digest read the saved copy in Supabase (`hla_loans.snapshot` and `vesta_loan_cache`, migration `20261203010000_vesta_loan_cache.sql`). People still read Vesta live when they open a loan (3 calls), press Refresh now on the Pipeline page, or OK a bot plan. Without a fresh saved copy of the view in use, pages fall back to reading the view live.
+
 ## Data
 
 - `supabase/migrations/20261126164500_call_leads.sql`: copy of the existing table from homeloanagents-web, for reference. Already applied.

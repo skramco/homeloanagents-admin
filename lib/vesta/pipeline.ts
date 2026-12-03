@@ -29,6 +29,8 @@ export type VestaPipelineResult = {
   error: string | null;
   /** Column names in the view, for checking the mapping. */
   columns: string[];
+  /** Set when the list comes from the saved copy of the last pipeline sync instead of Vesta. */
+  syncedAt?: string | null;
 };
 
 // Vesta rejects limit > 50 ("Limit cannot be greater than 50"), so page through.
@@ -218,6 +220,7 @@ function rowToLoan(row: PipelineLoanRow, colIndex: Map<string, number>): Loan | 
     conditions: [],
     facts,
     vestaStage,
+    vestaUpdatedAt: lastUpdated ? lastUpdated.toISOString() : null,
     taskFacts: {
       purpose: str("Loan purpose"),
       cashOut: str("Refinance cash out determination type", "Cash out type"),
