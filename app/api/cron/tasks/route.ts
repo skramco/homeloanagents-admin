@@ -1,5 +1,6 @@
 /**
- * Hourly task sweep: for each active HLA loan, reads the full Vesta loan once, recomputes its
+ * Hourly task sweep: for each active HLA loan, reads the full Vesta loan (from the copy the
+ * pipeline sync saves; from Vesta only when there is no copy table), recomputes its
  * checklist (due dates, blocking, reopened rolling windows, nudges due) and saves it, logging
  * every change. Called by netlify/functions/task-sweep.mts with CRON_SECRET.
  *
@@ -12,7 +13,8 @@ import { activeLoan } from "@/lib/tasks/stages";
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { backgroundVestaEnv } from "@/lib/vesta/view-settings";
-import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
+import { pipelineFor } from "@/lib/vesta/sync";
+import { loadCachedDetails, vestaIdOfLoan } from "@/lib/vesta/loan-cache";
 import { vestaFetch } from "@/lib/vesta/config";
 import { checklistForLoan } from "@/lib/tasks/service";
 import { loadBotSettings, tasksDb } from "@/lib/tasks/store";
@@ -39,22 +41,32 @@ export async function POST(req: Request) {
   const db = await tasksDb();
   if (!db.ok) return NextResponse.json({ ok: false, error: db.why }, { status: 503 });
   const env = await backgroundVestaEnv();
-  const pipe = await loadVestaPipelineFor(env);
+  const pipe = await pipelineFor(env);
   if (pipe.error) return NextResponse.json({ ok: false, error: pipe.error }, { status: 502 });
   const all = pipe.loans.filter((l) => activeLoan(l));
   const start = all.length > PER_RUN ? (new Date().getUTCHours() * PER_RUN) % all.length : 0;
   const active = [...all.slice(start), ...all.slice(0, start)].slice(0, PER_RUN);
   const bots = await loadBotSettings();
+  const saved = await loadCachedDetails(env, active.map(vestaIdOfLoan));
+  let vestaCalls = 0;
   const results: { loan: string; ok: boolean; late?: number; plans?: number; error?: string }[] = [];
   const began = Date.now();
   let next = 0;
   const one = async (loan: (typeof active)[number]) => {
     try {
-      const res = await vestaFetch(`/loans/${encodeURIComponent(loan.id.replace(/^v-/, ""))}`, { signal: AbortSignal.timeout(15_000) }, env);
-      const vLoan = res.ok ? ((await res.json()) as Record<string, unknown>) : null;
+      let vLoan: Record<string, unknown> | null = null;
+      let status: number | null = null;
+      if (saved.available) {
+        vLoan = saved.byId.get(vestaIdOfLoan(loan))?.loan ?? null;
+      } else {
+        vestaCalls++;
+        const res = await vestaFetch(`/loans/${encodeURIComponent(loan.id.replace(/^v-/, ""))}`, { signal: AbortSignal.timeout(15_000) }, env);
+        vLoan = res.ok ? ((await res.json()) as Record<string, unknown>) : null;
+        status = res.ok ? null : res.status;
+      }
       const r = await checklistForLoan(loan, vLoan, { env, actor: "sweep" });
       const plans = vLoan && !r.saveError ? await proposePlans(loan.id, env, r.checklist, bots).catch(() => 0) : 0;
-      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, plans, error: r.saveError ?? (res.ok ? undefined : `Vesta ${res.status}`) });
+      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, plans, error: r.saveError ?? (status ? `Vesta ${status}` : vLoan ? undefined : "No saved Vesta details yet") });
     } catch (e) {
       results.push({ loan: loan.id, ok: false, error: e instanceof Error ? e.message : String(e) });
     }
@@ -64,5 +76,5 @@ export async function POST(req: Request) {
       while (next < active.length && Date.now() - began < BUDGET_MS) await one(active[next++]);
     }),
   );
-  return NextResponse.json({ ok: true, env, active: all.length, swept: results.length, results });
+  return NextResponse.json({ ok: true, env, source: saved.available ? "saved" : "vesta", vestaCalls, active: all.length, swept: results.length, results });
 }

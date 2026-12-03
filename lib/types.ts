@@ -46,6 +46,8 @@ export type Loan = {
   facts?: { label: string; value: string }[];
   /** Vesta stage name as Vesta shows it. */
   vestaStage?: string | null;
+  /** When Vesta last changed this loan ("Last updated any" in the pipeline view), ISO, if the view has it. */
+  vestaUpdatedAt?: string | null;
   /** Raw dates and facts from the pipeline view, for a quick task checklist. */
   taskFacts?: import("./tasks/facts").PipelineFacts;
   callSummary?: string | null;

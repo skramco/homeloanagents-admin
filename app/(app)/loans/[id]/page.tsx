@@ -11,6 +11,8 @@ import { loanAging } from "@/lib/aging";
 import { loadStageHistory, loadTracking } from "@/lib/tracking";
 import { loadTargets } from "@/lib/tasks/targets";
 import { ROLES } from "@/lib/sample-data";
+import { after } from "next/server";
+import { saveCachedDetail } from "@/lib/vesta/loan-cache";
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,7 +22,9 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
   const timeline = await loadLoanTimeline(loan.id, vestaId).catch((e: Error) => ({ available: false, problem: e.message, items: [], lastSent: {}, lastVestaEvent: null }));
   if (!vestaId) return <LoanFile loan={loan} timeline={timeline} />;
 
-  const [{ raw, ...vesta }, env, session, targets] = await Promise.all([loadVestaLoanDetail(vestaId), currentVestaEnv(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value), loadTargets()]);
+  const [{ raw, rawConditions, ...vesta }, env, session, targets] = await Promise.all([loadVestaLoanDetail(vestaId), currentVestaEnv(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value), loadTargets()]);
+  // The loan page reads Vesta live anyway: keep the saved copy current so the drafter and sweep see it.
+  if (raw && rawConditions) after(() => saveCachedDetail(env, vestaId, raw, rawConditions, loan.vestaUpdatedAt ?? null));
   const [tracking, history] = await Promise.all([loadTracking(env), loadStageHistory(env, vestaId)]);
   const tasks = await loanTasksProps(loan, raw ?? null, env, session?.name ?? "admin").catch((e: Error) => {
     console.error("loan tasks:", e);

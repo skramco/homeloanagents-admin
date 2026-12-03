@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { VESTA_PROD_ROLES, type VestaEnv } from "@/lib/vesta/config";
 import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
-import { isGuid, saveViewSettings, type VestaViewSettings } from "@/lib/vesta/view-settings";
+import { backgroundVestaEnv, isGuid, saveViewSettings, type VestaViewSettings } from "@/lib/vesta/view-settings";
+import { syncPipeline } from "@/lib/vesta/sync";
 
 async function mark(): Promise<string | null> {
   const s = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
@@ -67,6 +68,8 @@ export async function saveViewSettingsAction(input: {
   }
   const err = await saveViewSettings(v, by);
   if (err) return { ok: false, error: `Couldn't save: ${err}` };
+  // Sync the background environment's view now, so pages read the new view's saved copy right away.
+  await syncPipeline(await backgroundVestaEnv(), { detailBudgetMs: 8_000 }).catch(() => null);
   revalidatePath("/", "layout");
   return { ok: true };
 }
