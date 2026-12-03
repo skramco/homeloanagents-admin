@@ -10,7 +10,8 @@
 
 import type { Health, Loan, TridState } from "../types";
 import { STAGE_BOT, STAGES } from "../sample-data";
-import { currentVestaEnv, isConfigured, vestaConfig, vestaFetch, type VestaEnv } from "./config";
+import { currentVestaEnv, isConfigured, vestaFetch, type VestaEnv } from "./config";
+import { resolvedVestaConfig, type ViewChoice } from "./view-settings";
 
 type PipelineColumn = { id?: string; name?: string };
 type PipelineLoanRow = { id?: string; columns?: unknown[] };
@@ -243,14 +244,18 @@ export async function loadVestaPipeline(): Promise<VestaPipelineResult> {
 }
 
 /** The pipeline view for a given environment (no cookie needed, e.g. for the scheduled sync). */
-export async function loadVestaPipelineFor(env: VestaEnv): Promise<VestaPipelineResult> {
-  const c = vestaConfig(env);
+export async function loadVestaPipelineFor(
+  env: VestaEnv,
+  opts: { view?: ViewChoice; maxPages?: number } = {},
+): Promise<VestaPipelineResult> {
+  const c = await resolvedVestaConfig(env, opts.view);
+  const maxPages = opts.maxPages ?? MAX_PAGES;
   const empty = (error: string): VestaPipelineResult => ({ env, loans: [], total: null, error, columns: [] });
   if (!isConfigured(c)) {
     const required = env === "prod" ? "VESTA_PROD_API_URL and VESTA_PROD_API_TOKEN" : "VESTA_BETA_API_TOKEN";
     return empty(`Vesta ${env.toUpperCase()} is not configured. Add ${required} in Netlify.`);
   }
-  if (!c.pipelineViewId) return empty(`No ${env.toUpperCase()} pipeline view yet. Add VESTA_${env.toUpperCase()}_PIPELINE_VIEW_ID in Netlify.`);
+  if (!c.pipelineViewId) return empty(`No ${env.toUpperCase()} pipeline view yet. Add one on the Settings page.`);
 
   try {
     const fetchPage = async (page: number): Promise<PipelineResponse> => {
@@ -282,8 +287,8 @@ export async function loadVestaPipelineFor(env: VestaEnv): Promise<VestaPipeline
     const columns: PipelineColumn[] = first.columns ?? [];
     let total: number | null = first.pagination?.totalNumberOfRecords ?? null;
     const rows: PipelineLoanRow[] = [...(first.loans ?? [])];
-    if ((first.loans ?? []).length >= PAGE_SIZE) {
-      const pages = total !== null ? Math.min(MAX_PAGES, Math.ceil(total / PAGE_SIZE)) : MAX_PAGES;
+    if ((first.loans ?? []).length >= PAGE_SIZE && maxPages > 1) {
+      const pages = total !== null ? Math.min(maxPages, Math.ceil(total / PAGE_SIZE)) : maxPages;
       const rest = Array.from({ length: Math.max(0, pages - 1) }, (_, i) => i + 1);
       const got: PipelineLoanRow[][] = [];
       for (let i = 0; i < rest.length; i += PARALLEL) {
