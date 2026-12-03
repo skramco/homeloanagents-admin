@@ -32,7 +32,10 @@ export type VestaPipelineResult = {
 
 // Vesta rejects limit > 50 ("Limit cannot be greater than 50"), so page through.
 const PAGE_SIZE = 50;
-const MAX_PAGES = 10; // up to 500 loans
+const MAX_PAGES = 20; // up to 1,000 loans
+const PARALLEL = 4;
+
+class PageError extends Error {}
 
 // ── cell readers ──
 
@@ -250,10 +253,7 @@ export async function loadVestaPipelineFor(env: VestaEnv): Promise<VestaPipeline
   if (!c.pipelineViewId) return empty(`No ${env.toUpperCase()} pipeline view yet. Add VESTA_${env.toUpperCase()}_PIPELINE_VIEW_ID in Netlify.`);
 
   try {
-    let columns: PipelineColumn[] | null = null;
-    const rows: PipelineLoanRow[] = [];
-    let total: number | null = null;
-    for (let page = 0; page < MAX_PAGES; page++) {
+    const fetchPage = async (page: number): Promise<PipelineResponse> => {
       const body: Record<string, unknown> = {
         pipelineViewId: c.pipelineViewId,
         userId: c.userId,
@@ -272,14 +272,29 @@ export async function loadVestaPipelineFor(env: VestaEnv): Promise<VestaPipeline
       );
       if (!res.ok) {
         const text = (await res.text()).slice(0, 300).replace(/\s+/g, " ");
-        return empty(`Vesta ${env.toUpperCase()} answered ${res.status}${text ? `: ${text}` : ""}`);
+        throw new PageError(`Vesta ${env.toUpperCase()} answered ${res.status}${text ? `: ${text}` : ""}`);
       }
-      const data = (await res.json()) as PipelineResponse;
-      columns ??= data.columns ?? [];
-      total = data.pagination?.totalNumberOfRecords ?? total;
-      const got = data.loans ?? [];
-      rows.push(...got);
-      if (got.length < PAGE_SIZE || (total !== null && rows.length >= total)) break;
+      return (await res.json()) as PipelineResponse;
+    };
+    // The first page says how many loans there are; the rest are fetched a few at a time in
+    // parallel, so 300 loans take about two round trips instead of six.
+    const first = await fetchPage(0);
+    const columns: PipelineColumn[] = first.columns ?? [];
+    let total: number | null = first.pagination?.totalNumberOfRecords ?? null;
+    const rows: PipelineLoanRow[] = [...(first.loans ?? [])];
+    if ((first.loans ?? []).length >= PAGE_SIZE) {
+      const pages = total !== null ? Math.min(MAX_PAGES, Math.ceil(total / PAGE_SIZE)) : MAX_PAGES;
+      const rest = Array.from({ length: Math.max(0, pages - 1) }, (_, i) => i + 1);
+      const got: PipelineLoanRow[][] = [];
+      for (let i = 0; i < rest.length; i += PARALLEL) {
+        const batch = await Promise.all(rest.slice(i, i + PARALLEL).map((p) => fetchPage(p)));
+        for (const b of batch) {
+          got.push(b.loans ?? []);
+          total = b.pagination?.totalNumberOfRecords ?? total;
+        }
+        if (batch.some((b) => (b.loans ?? []).length < PAGE_SIZE)) break;
+      }
+      for (const g of got) rows.push(...g);
     }
     const names = (columns ?? []).map((col) => col.name ?? "");
     const colIndex = new Map<string, number>();
@@ -289,6 +304,7 @@ export async function loadVestaPipelineFor(env: VestaEnv): Promise<VestaPipeline
     const loans = rows.map((r) => rowToLoan(r, colIndex)).filter((l): l is Loan => l !== null);
     return { env, loans, total: total ?? loans.length, error: null, columns: names.filter(Boolean) };
   } catch (err) {
+    if (err instanceof PageError) return empty(err.message);
     const message = err instanceof Error ? err.message : "Unknown error";
     return empty(`Could not reach Vesta ${env.toUpperCase()} (${message}).`);
   }

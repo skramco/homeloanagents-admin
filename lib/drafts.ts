@@ -6,6 +6,9 @@
  * the Outbound review screen is where a person approves, edits or rejects each one.
  */
 
+import { activeLoan } from "./tasks/stages";
+import { loadStoredDrafts } from "./draft-store";
+import { currentVestaEnv, type VestaEnv } from "./vesta/config";
 import { cache } from "react";
 import type { Loan, Role } from "./types";
 import { STAGES } from "./sample-data";
@@ -177,22 +180,28 @@ function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAs
 export type LoanContext = { loan: Loan; vLoan: Json; conditions: Json[] };
 export type ContextResult = { contexts: LoanContext[]; checked: number; skipped: number; errors: string[] };
 
-/** Active Vesta loans (not funded), up to MAX_LOANS, fetched once per request. */
-export const loadLoanContexts = cache(async (loans: Loan[]): Promise<ContextResult> => {
-  const active = loans.filter((l) => l.source === "vesta" && l.stage < 8);
-  const batch = active.slice(0, MAX_LOANS);
+/** Full Vesta records and open conditions for these loans (two Vesta calls each, a few at a time). */
+export async function contextsFor(batch: Loan[], env?: VestaEnv): Promise<{ contexts: LoanContext[]; errors: string[] }> {
   const errors: string[] = [];
   const results = await mapLimit(batch, CONCURRENCY, async (loan): Promise<LoanContext | null> => {
     const id = encodeURIComponent(loan.id.replace(/^v-/, ""));
     try {
-      const [vLoan, conds] = await Promise.all([getJson(`/loans/${id}`), getJson(`/loans/${id}/objective-conditions`)]);
+      const [vLoan, conds] = await Promise.all([getJson(`/loans/${id}`, env), getJson(`/loans/${id}/objective-conditions`, env)]);
       return { loan, vLoan: isObj(vLoan) ? vLoan : {}, conditions: openConditions(conds) };
     } catch (err) {
       errors.push(`${loan.name}: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }
   });
-  return { contexts: results.filter((r): r is LoanContext => r !== null), checked: batch.length, skipped: active.length - batch.length, errors };
+  return { contexts: results.filter((r): r is LoanContext => r !== null), errors };
+}
+
+/** Active Vesta loans (not funded), up to MAX_LOANS, fetched once per request. */
+export const loadLoanContexts = cache(async (loans: Loan[]): Promise<ContextResult> => {
+  const active = loans.filter((l) => activeLoan(l));
+  const batch = active.slice(0, MAX_LOANS);
+  const { contexts, errors } = await contextsFor(batch);
+  return { contexts, checked: batch.length, skipped: active.length - batch.length, errors };
 });
 
 /** A draft rewritten by Grok, with the Compliance monitor run again on what Grok wrote. */
@@ -230,13 +239,30 @@ export async function writeDraft(d: Draft): Promise<Draft> {
   return applyWritten(d, await writeWithGrok(grokInput(d)));
 }
 
-/** Drafts for active Vesta loans (not funded), up to MAX_LOANS per load. */
-export async function buildDrafts(loans: Loan[]): Promise<DraftResult> {
-  const { contexts, checked, skipped, errors } = await loadLoanContexts(loans);
+/** Template drafts for these loan records (no Grok), for the background drafter. */
+export async function draftsForContexts(contexts: LoanContext[]): Promise<Draft[]> {
   const work = await botWork(contexts).catch(() => ({ asks: new Map<string, TaskAsk[]>(), agents: [] as Draft[] }));
-  const drafts = await polishDrafts([...contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions, work.asks.get(c.loan.id))), ...work.agents]);
-  return { drafts, checked, skipped, errors };
+  return [...contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions, work.asks.get(c.loan.id))), ...work.agents];
 }
+
+/**
+ * Today's drafts. The background drafter (/api/cron/drafts) builds them for every active loan
+ * and saves them; pages read those. Before the drafter has run (or without its table), drafts
+ * are built live for the first MAX_LOANS active loans, as before.
+ */
+export const buildDrafts = cache(async (loans: Loan[]): Promise<DraftResult> => {
+  const env = await currentVestaEnv();
+  const active = loans.filter((l) => activeLoan(l));
+  const stored = await loadStoredDrafts(env, active.map((l) => l.id));
+  if (stored.available && stored.loans.size > 0) {
+    const drafts = await polishDrafts(stored.drafts);
+    const missing = active.filter((l) => !stored.loans.has(l.id)).length;
+    return { drafts, checked: stored.loans.size, skipped: missing, errors: missing ? [`${missing} active loan${missing === 1 ? " hasn't" : "s haven't"} been drafted yet today; the drafter runs every 10 minutes`] : [] };
+  }
+  const { contexts, checked, skipped, errors } = await loadLoanContexts(loans);
+  const drafts = await polishDrafts(await draftsForContexts(contexts));
+  return { drafts, checked, skipped, errors };
+});
 
 /**
  * The bot runner's work for each loan (lib/tasks/runner.ts), from switched-on bots only.

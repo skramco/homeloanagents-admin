@@ -9,6 +9,7 @@
  * Each call fails on its own, so one error doesn't hide the rest.
  */
 
+import type { VestaEnv } from "./config";
 import type { Condition } from "../types";
 import { vestaFetch } from "./config";
 
@@ -265,8 +266,8 @@ function mapDocument(d: Json): VestaDocument {
   };
 }
 
-export async function getJson(path: string): Promise<unknown> {
-  const res = await vestaFetch(path, { signal: AbortSignal.timeout(20_000) });
+export async function getJson(path: string, env?: VestaEnv): Promise<unknown> {
+  const res = await vestaFetch(path, { signal: AbortSignal.timeout(20_000) }, env);
   if (!res.ok) {
     const body = (await res.text()).slice(0, 200).replace(/\s+/g, " ");
     throw new Error(`${res.status}${body ? `: ${body}` : ""}`);

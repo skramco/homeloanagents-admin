@@ -8,6 +8,7 @@
  * nothing runs until a person OKs a plan in Inbox, Bot plans.
  */
 
+import { activeLoan } from "@/lib/tasks/stages";
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
   const env = process.env.VESTA_WEBHOOK_ENV === "prod" ? "prod" : "beta";
   const pipe = await loadVestaPipelineFor(env);
   if (pipe.error) return NextResponse.json({ ok: false, error: pipe.error }, { status: 502 });
-  const all = pipe.loans.filter((l) => l.source === "vesta" && l.stage < 8);
+  const all = pipe.loans.filter((l) => activeLoan(l));
   const start = all.length > PER_RUN ? (new Date().getUTCHours() * PER_RUN) % all.length : 0;
   const active = [...all.slice(start), ...all.slice(0, start)].slice(0, PER_RUN);
   const bots = await loadBotSettings();

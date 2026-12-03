@@ -203,3 +203,45 @@ a.queue-row:hover { background: var(--emerald-50); }
 .tmpl-row { display: grid; grid-template-columns: 70px minmax(0, 2.4fr) 120px 140px 110px 120px; gap: 10px; padding: 8px 0; border-bottom: 1px solid #EFEBE2; font-size: 12px; align-items: start; }
 @media (max-width: 900px) { .tmpl-row { grid-template-columns: 70px 1fr; } }
 .seg.behind { background: #D9534F; }
+
+/* Pipeline with aging (Dec 2026) */
+.trow.pipe { grid-template-columns: minmax(170px, 1.3fr) minmax(130px, 0.9fr) minmax(100px, 0.7fr) minmax(200px, 1.6fr) 90px 100px minmax(170px, 1.2fr) 130px; }
+.table-inner:has(.trow.pipe) { min-width: 1180px; }
+.stage-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+.stage-card { font: inherit; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--text); cursor: pointer; min-height: 44px; }
+.stage-card[aria-pressed="true"] { border: 2px solid var(--accent); background: var(--emerald-50); }
+.stage-card.hot { border-color: #C2412F; }
+.age-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--ink-200); }
+.age-bar i { display: block; height: 8px; }
+.age-bar .ok { background: #3FAE7E; }
+.age-bar .near { background: #E0A030; }
+.age-bar .over { background: #C2412F; }
+.now-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 2.4fr) 80px 110px auto; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid #EFEBE2; font-size: 13px; }
+.now-row:first-of-type { border-top: 0; }
+.age-strong { font-weight: 700; }
+.headline { font-size: 26px; margin: 0; letter-spacing: -0.01em; }
+.status-line { font-size: 16px; line-height: 1.5; background: var(--emerald-50); border: 1px solid var(--emerald-100); border-radius: 10px; padding: 12px 14px; }
+@media (max-width: 720px) { .now-row { grid-template-columns: 1fr; gap: 4px; } }
+.sample-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.sample-dot { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; background: #fff; }
+.sample-dot.ok { background: var(--emerald-50); border-color: var(--emerald-100); }
+.sample-dot.wrong { background: #FBE3DF; border-color: #F0B8AF; }
+.sample-dot.now { border: 2px solid var(--accent); }
+.email-preview { white-space: pre-wrap; border: 1px solid var(--line); border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.5; background: #FDFCF9; max-height: 420px; overflow: auto; }
+kbd { font-family: var(--font-mono, monospace); font-size: 11px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fff; }
+
+/* Autonomy ladder */
+.trow.ladder { grid-template-columns: minmax(200px, 1.6fr) minmax(150px, 1fr) minmax(150px, 1fr) 130px minmax(150px, 1.2fr) minmax(170px, 1fr); padding: 10px 4px; }
+.ladder-dots { display: inline-flex; gap: 3px; }
+.ladder-dots .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--emerald-700, #1F7A55); }
+.ladder-dots .dot.bad { background: #A3261B; }
+@media (max-width: 900px) { .trow.ladder { grid-template-columns: 1fr; gap: 4px; } .trow.ladder.head { display: none; } }
+.trow.report { grid-template-columns: minmax(140px, 1.4fr) minmax(110px, 1fr) 80px 110px 80px 120px; padding: 8px 4px; }
+@media (max-width: 700px) { .trow.report { grid-template-columns: 1fr 1fr; } .trow.report.head { display: none; } }
+/* Borrower thread */
+.thread { display: flex; flex-direction: column; gap: 8px; }
+.bubble { display: flex; flex-direction: column; gap: 4px; max-width: 78%; padding: 10px 12px; border-radius: 12px; font-size: 13px; }
+.bubble.us { align-self: flex-end; background: var(--emerald-50, #EAF6F0); border: 1px solid #CDE8DA; }
+.bubble.them { align-self: flex-start; background: #F6F3EC; border: 1px solid #E6E0D3; }
+.bubble.flagged { border-color: #C2412F; box-shadow: 0 0 0 1px #C2412F inset; }
+@media (max-width: 700px) { .bubble { max-width: 100%; } }

@@ -4,10 +4,12 @@ import { SeedButton, SettingsForm, TemplateBrowser } from "@/components/tasks/Ta
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { authorityLabel, TASK_MAP } from "@/lib/tasks/map";
 import { loadSettings, seededVersion, tasksDb } from "@/lib/tasks/store";
+import { loadTargets, TARGET_WHY } from "@/lib/tasks/targets";
+import { TargetsForm } from "@/components/tasks/TargetsForm";
 import { VESTA_STAGES } from "@/lib/tasks/stages";
 
 export default async function TaskMapPage() {
-  const [db, settings, seeded, session] = await Promise.all([tasksDb(), loadSettings(), seededVersion(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value)]);
+  const [db, settings, seeded, session, targets] = await Promise.all([tasksDb(), loadSettings(), seededVersion(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value), loadTargets()]);
   const dev = new Map(TASK_MAP.state_deviations.map((d) => [d.code, d]));
   const today = new Date().toISOString().slice(0, 10);
   return (
@@ -36,6 +38,7 @@ export default async function TaskMapPage() {
       <section className="card" style={{ gap: 10 }}>
         <h2>Settings</h2>
         <SettingsForm settings={settings} canEdit={db.ok && session?.name === "Mark"} />
+        <TargetsForm targets={targets} why={TARGET_WHY} canEdit={db.ok && (session?.name === "Mark" || session?.name === "Lorinn")} />
       </section>
 
       <section className="card" style={{ gap: 8 }}>

@@ -73,3 +73,10 @@ export function stageProgress(tasks: ComputedTask[], vestaStageName: string | nu
   });
   return { stages, current, offPath };
 }
+
+/** A Vesta loan still being worked: on the path and not yet Shipped (Funding and Post Closing count). */
+export function activeLoan(l: { source: string; vestaStage?: string | null }): boolean {
+  if (l.source !== "vesta") return false;
+  const { index, offPath } = matchStage(l.vestaStage);
+  return !offPath && index !== 8;
+}

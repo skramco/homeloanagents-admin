@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { activeLoan } from "@/lib/tasks/stages";
 import { loadLoans } from "@/lib/data";
 import { grokConfigured } from "@/lib/grok";
 import { loadActivity, supabaseConfigured, type TaskStats } from "@/lib/reviews";
@@ -12,6 +13,9 @@ import { BOTS as TASK_BOTS } from "@/lib/tasks/map";
 import { openItems, pipelineChecklists } from "@/lib/tasks/service";
 import { loadBotSettings } from "@/lib/tasks/store";
 import { AGENT_ASK } from "@/lib/tasks/runner";
+import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
+import { levelOf, loadLadder, loadScores, qualifies, rate, LEVEL_LABEL, LEVEL_NOTE, BAR } from "@/lib/autonomy";
+import { LadderTable, type LadderRow } from "@/components/LadderTable";
 
 /** Vesta webhook events received in the last 24 hours, or why we can't tell. */
 async function webhookCount(): Promise<{ count: number | null; note: string }> {
@@ -40,8 +44,39 @@ function TaskLine({ label, t }: { label: string; t?: TaskStats }) {
   );
 }
 
-export default async function BotsPage() {
-  const [{ loans, liveCount, liveError }, activity, hooks, botSettings, session] = await Promise.all([loadLoans(), loadActivity(), webhookCount(), loadBotSettings(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value)]);
+export default async function BotsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const tab = (await searchParams).tab === "setup" ? "setup" : "console";
+  const [{ loans, liveCount, liveError }, activity, hooks, botSettings, session, ladder, scored] = await Promise.all([
+    loadLoans(),
+    loadActivity(),
+    webhookCount(),
+    loadBotSettings(),
+    verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value),
+    loadLadder(),
+    loadScores({ bot: (id) => BOT_BY_ID.get(id)?.name ?? id, task: (id) => TEMPLATE_BY_ID.get(id)?.task ?? id }),
+  ]);
+  const me = session?.name ?? "";
+  const byKey = new Map(scored.scores.map((x) => [x.key, x]));
+  for (const key of Object.keys(ladder.levels)) if (!byKey.has(key)) byKey.set(key, { key, label: key.replace(/^msg:/, "").replace(/^plan:/, ""), kind: key.startsWith("msg:") ? "message" : "plan", reviewed: 0, clean: 0, edited: 0, rejected: 0, failed: 0, recent: [], categories: {}, last: null });
+  const ladderRows: LadderRow[] = Array.from(byKey.values()).map((x) => {
+    const e = ladder.levels[x.key];
+    const q = qualifies(x);
+    return {
+      key: x.key,
+      kind: x.kind,
+      label: x.label,
+      level: levelOf(ladder, x.key),
+      levelBy: e?.by ?? null,
+      levelAt: e?.at ?? null,
+      levelWhy: e?.why ?? null,
+      reviewed: x.reviewed,
+      ratePct: x.reviewed ? Math.round(rate(x) * 100) : null,
+      recent: x.recent.slice(0, 10),
+      reasons: Object.entries({ ...x.categories, ...(x.edited ? { Edited: x.edited } : {}), ...(x.failed ? { "Failed in Vesta": x.failed } : {}) }).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k} ${n}`),
+      qualifies: q.ok,
+      why: q.why,
+    };
+  });
   const { byLoan, db } = await pipelineChecklists(loans);
   const items = openItems(loans, byLoan);
   const taskBots: BotCard[] = TASK_BOTS.map((b) => {
@@ -61,7 +96,7 @@ export default async function BotsPage() {
       settings: { enabled: st?.enabled ?? false, autonomy: st?.autonomy ?? "draft", sender_email: st?.sender_email ?? null, notes: st?.notes ?? null, vesta_user_id: st?.vesta_user_id ?? null, vesta_user_name: st?.vesta_user_name ?? null, vesta_prod_user_id: st?.vesta_prod_user_id ?? null, vesta_prod_user_name: st?.vesta_prod_user_name ?? null, updated_by: st?.updated_by ?? null, updated_at: st?.updated_at ?? null },
     };
   });
-  const active = loans.filter((l) => l.source === "vesta" && l.stage < 8).length;
+  const active = loans.filter((l) => activeLoan(l)).length;
   const grok = grokConfigured();
   const bots = [
     {
@@ -112,16 +147,40 @@ export default async function BotsPage() {
     <div className="stack" style={{ gap: 20 }}>
       <header className="page-head">
         <h1>Bots</h1>
-        <span className="muted">Which bot does what, how much it sent, and how often people approve its work as written. At 95% over the last 50, a task can be made automatic.</span>
+        <span className="muted">How well each bot is doing, and how much a person must read before its work goes out. Nothing goes out or changes in Vesta without a person.</span>
       </header>
-      <section className="stack" style={{ gap: 10 }}>
+      <div className="btn-row" aria-label="Bots view">
+        <Link href="/bots" className="chip" aria-pressed={tab === "console"}>Console</Link>
+        <Link href="/bots?tab=setup" className="chip" aria-pressed={tab === "setup"}>Setup</Link>
+      </div>
+      {tab === "console" ? (
+        <section className="card" style={{ gap: 10 }}>
+          <span className="section-label">Autonomy ladder</span>
+          <span className="small muted">
+            Every message type and kind of Vesta plan starts at <strong>{LEVEL_LABEL.single}</strong>: {LEVEL_NOTE.single} Once it has {BAR.minReviewed} reviews in 30 days, {BAR.minRate * 100}% right as written and none of the last {BAR.lastClean} changed, Mark can move it to <strong>{LEVEL_LABEL.batch}</strong>: {LEVEL_NOTE.batch} A rejected message or plan, or a plan that fails in Vesta, also steps it back. There is no automatic rung.
+          </span>
+          {!ladder.available ? <div className="banner warn">The ladder can&apos;t be saved yet: {ladder.why}</div> : null}
+          <LadderTable rows={ladderRows} me={me} />
+          {ladder.history.length ? (
+            <details>
+              <summary className="small">Ladder changes · {ladder.history.length}</summary>
+              <div className="stack" style={{ gap: 4, marginTop: 6 }}>
+                {ladder.history.slice(0, 20).map((h, i) => (
+                  <span key={i} className="small">{when(h.at)} · <strong>{byKey.get(h.key)?.label ?? h.key}</strong>: {LEVEL_LABEL[h.from]} → {LEVEL_LABEL[h.to]} by {h.by}. {h.why}</span>
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+      {tab === "setup" ? <section className="stack" style={{ gap: 10 }}>
         <div className="page-head">
           <h2 style={{ fontSize: 18 }}>Loan bots · {TASK_BOTS.length}</h2>
           <span className="small muted">From the HomeLoanAgents task map. Each bot owns its tasks on every loan and does the work in Vesta. Every bot starts off; switch one on when you&apos;re ready for it. Counts are open tasks across active loans.</span>
         </div>
         {!db.ok ? <div className="banner warn">Bot settings can&apos;t be saved yet: {db.why}</div> : null}
         <BotManager bots={taskBots} canEdit={session?.name === "Mark" || session?.name === "Lorinn"} saved={db.ok} />
-      </section>
+      </section> : null}
       <h2 style={{ fontSize: 18 }}>Messaging bots</h2>
       <div className="grid-auto" style={{ ["--min" as string]: "320px" }}>
         {bots.map((b) => (

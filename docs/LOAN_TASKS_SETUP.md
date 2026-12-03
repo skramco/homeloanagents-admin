@@ -40,3 +40,22 @@ Suggested order (most volume, least risk first): Borrower Concierge, Conditions,
 - Agents, spouses, donors and landlords are followed up by the task's owner. Use **Log a follow-up sent** on the task.
 - After the set number of follow-ups, or when a hard gate is at risk, the task moves to the MLO's queue.
 - State tasks never go to borrowers until compliance (Sentinel) reviews them. No rates, APRs, fee amounts or guaranteed dates appear in any ask.
+
+## Days in stage, loan owners and targets (Dec 2026)
+
+Run `supabase/migrations/20261202010000_loan_tracking.sql` in the Supabase SQL editor. It adds the
+stage and owner columns to `hla_loans`, the `loan_stage_history` table and `loan_tasks.status_since`.
+Until it runs, the Pipeline and Command center work but show "Days not tracked yet".
+
+The first sync after the migration records each loan's current stage. Loans already in Underwriting,
+Origination or Post Closing take their entry date from Vesta (submitted to UW, application date,
+funded date); others count from the first sync and show "≥" until they move to their next stage.
+
+Stage and status targets are on Tasks › Task map and settings (Mark or Lorinn).
+
+## Draft queue, autonomy ladder, reports and digest (Dec 2 2026)
+
+- Run `supabase/migrations/20261202020000_draft_queue.sql`. The `drafts-build` Netlify function (every 10 minutes) then drafts each active loan's daily update in the background, so Decisions and the Inbox read stored drafts instead of calling Vesta on page load.
+- Autonomy ladder (Bots, Console): every message type and bot plan kind starts at one-by-one review. Once it has 20 reviews in 30 days, 95% right as written and a clean last 10, Mark can move it to batch review (spot-check a random sample, approve the rest). A wrong sample, a rejection or a failed plan steps it back automatically. There is no automatic rung (Mark, Dec 2 2026). Stored in `task_settings` key `ladder`; no migration needed.
+- Reports page: days per stage, decision waits, work per day, bot accuracy, confused borrower replies.
+- Daily digest at 7 AM Pacific (`daily-digest` Netlify function, runs 14:00 and 15:00 UTC; the app sends only in the 7 o'clock hour, once a day). Set `DIGEST_TO` to a comma-separated list of staff addresses to switch it on. Only addresses at `DIGEST_DOMAINS` (default `homeloanagents.com,skramco.com`) receive it. Uses `RESEND_API_KEY` and `RESEND_FROM`. Preview it at the bottom of Reports.

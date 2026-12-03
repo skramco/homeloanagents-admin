@@ -8,7 +8,9 @@ import { applyOverrides, emptyFacts, type DateKey, type FactOverrides } from "@/
 import { BOTS, TEMPLATE_BY_ID, type LoanType } from "@/lib/tasks/map";
 import { NA_APPROVERS, OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
 import { isVestaUserId } from "@/lib/tasks/bot-vesta";
-import { approveAndRun, proposeOne, rejectPlan } from "@/lib/tasks/plans";
+import { approveAndRun, proposeOne, rejectPlan, type BotPlan } from "@/lib/tasks/plans";
+import { BAR, levelOf, loadLadder, loadScores, planKey, qualifies, setLevel, stepBack, type Level } from "@/lib/autonomy";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import {
   loadBotSettings,
@@ -229,16 +231,58 @@ export async function proposePlanAction(loanRef: string, templateId: string): Pr
   return done(loanRef, r, "The bot wrote its plan. Review it in Inbox, Bot plans.");
 }
 
+/** OKs several plans of the same kind; each still runs and is logged on its own. */
+export async function decidePlansAction(ids: string[]): Promise<ActionResult> {
+  if (ids.length > 20) return { ok: false, error: "OK at most 20 at a time." };
+  const rows = await getSupabaseAdmin().from("bot_plans").select("id, bot, template_id").in("id", ids);
+  if (rows.error) return { ok: false, error: rows.error.message };
+  const ladder = await loadLadder();
+  const off = ((rows.data ?? []) as Pick<BotPlan, "bot" | "template_id">[]).filter((p) => levelOf(ladder, planKey(p.bot, p.template_id)) !== "batch");
+  if (off.length) return { ok: false, error: "This kind of plan is on one-by-one review. Mark can move it up on the Bots page once its score qualifies." };
+  let ran = 0;
+  const errors: string[] = [];
+  for (const id of ids) {
+    const r = await decidePlanAction(id, "approve");
+    if (r.ok) ran += 1;
+    else errors.push(r.error);
+  }
+  return errors.length && !ran ? { ok: false, error: errors[0] } : { ok: true, note: `${ran} of ${ids.length} ran.${errors.length ? ` ${Array.from(new Set(errors)).slice(0, 2).join(" · ")}` : ""}` };
+}
+
 export async function decidePlanAction(id: string, decision: "approve" | "reject", reason = ""): Promise<ActionResult> {
   const me = await who();
   if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const plan = await getSupabaseAdmin().from("bot_plans").select("bot, template_id").eq("id", id).maybeSingle();
+  const key = plan.data ? planKey(plan.data.bot as string, plan.data.template_id as string) : null;
   if (decision === "reject") {
     const r = await rejectPlan(id, me, reason.trim());
+    if (!r && key) await stepBack(key, `A plan was rejected (${me}): ${reason.trim() || "no reason"}`);
     revalidatePath("/inbox");
     return r ? { ok: false, error: r } : { ok: true, note: "Rejected. The bot won't do it." };
   }
   const bots = await loadBotSettings();
   const r = await approveAndRun({ id, person: me, bots, checklist: async (loanRef) => (await current(loanRef)).checklist });
+  if (!r.ok && key && /fail/i.test(r.message)) await stepBack(key, `A plan failed when it ran: ${r.message.slice(0, 120)}`);
   revalidatePath("/inbox");
   return r.ok ? { ok: true, note: r.message } : { ok: false, error: r.message };
+}
+
+/**
+ * Moves a message type or plan kind on the autonomy ladder. Only Mark moves one up, and only
+ * when its score clears the bar; Mark or Lorinn may move one back down at any time.
+ */
+export async function setLadderAction(key: string, to: Level): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (!/^(msg|plan):/.test(key) || !["single", "batch"].includes(to)) return { ok: false, error: "Unknown ladder rung." };
+  if (to === "batch") {
+    if (me !== "Mark") return { ok: false, error: "Only Mark moves a bot up the ladder." };
+    const { scores } = await loadScores({ bot: (x) => x, task: (x) => x });
+    const score = scores.find((x) => x.key === key);
+    const q = score ? qualifies(score) : { ok: false, why: `Needs ${BAR.minReviewed} reviewed first` };
+    if (!q.ok) return { ok: false, error: q.why };
+  } else if (me !== "Mark" && me !== "Lorinn") return { ok: false, error: "Only Mark or Lorinn can change the ladder." };
+  const err = await setLevel(key, to, me, to === "batch" ? "Moved up: score cleared the bar" : "Moved back by hand");
+  revalidatePath("/bots");
+  return err ? { ok: false, error: err } : { ok: true, note: to === "batch" ? "Moved to batch review." : "Back to one by one." };
 }

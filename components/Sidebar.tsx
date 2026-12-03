@@ -10,11 +10,13 @@ export function Sidebar({ loanCount }: { loanCount: number }) {
   const pathname = usePathname();
   const ws = useWorkspace();
   const items = [
-    { href: "/", label: "Today", count: "", hot: false },
-    { href: "/loans", label: "Loans", count: String(loanCount), hot: false },
+    { href: "/", label: "Command center", count: "", hot: false },
+    { href: "/loans", label: "Pipeline", count: String(loanCount), hot: false },
+    { href: "/decisions", label: "Decisions", count: "", hot: false },
     { href: "/tasks", label: "Tasks", count: "", hot: false },
     { href: "/inbox", label: "Inbox", count: "", hot: false },
     { href: "/bots", label: "Bots", count: "", hot: false },
+    { href: "/reports", label: "Reports", count: "", hot: false },
   ];
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
@@ -37,7 +39,7 @@ export function Sidebar({ loanCount }: { loanCount: number }) {
         </Link>
       ))}
       <div className="roles">
-        <span className="roles-label mono">Viewing as</span>
+        <span className="roles-label mono">My work is</span>
         <div className="btn-row" style={{ gap: 6 }}>
           {ROLES.map((r) => (
             <button key={r} type="button" className="chip sm" aria-pressed={ws.role === r} onClick={() => ws.setRole(r)}>

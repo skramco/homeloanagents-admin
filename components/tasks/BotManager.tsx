@@ -24,7 +24,7 @@ export type BotCard = {
 const AUTONOMY: { id: BotSettings["autonomy"]; label: string; note: string }[] = [
   { id: "draft", label: "Draft only", note: "Drafts messages and says what to do in Vesta; a person does the Vesta work." },
   { id: "act_with_review", label: "Act after a person OKs its plan", note: "Writes a plan of exactly what it will change in Vesta. After a person clicks OK (Inbox, Bot plans), it does it as its Vesta user." },
-  { id: "act", label: "Act on its own", note: "For now this works like the level above: every Vesta change still needs a person's OK." },
+  { id: "act", label: "Act after OK (same as above)", note: "Works like the level above: every Vesta change needs a person's OK (Mark, Dec 2). Plans of one kind can be OK'd together once that kind reaches batch review on the Console ladder." },
 ];
 
 export function BotManager({ bots, canEdit, saved }: { bots: BotCard[]; canEdit: boolean; saved: boolean }) {

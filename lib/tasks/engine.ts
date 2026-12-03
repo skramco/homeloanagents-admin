@@ -107,6 +107,8 @@ export type TaskRow = {
   window_start: string | null;
   due_at: string | null;
   reopened_reason: string | null;
+  /** When the saved status last changed (migration 20261202010000_loan_tracking.sql). */
+  status_since?: string | null;
 };
 
 export const blankRow = (template_id: string): TaskRow => ({
