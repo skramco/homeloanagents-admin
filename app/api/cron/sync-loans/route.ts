@@ -5,6 +5,7 @@
 
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { backgroundVestaEnv } from "@/lib/vesta/view-settings";
 import { saveHlaLoans } from "@/lib/hla-loans";
 import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
 
@@ -19,7 +20,7 @@ function authorized(req: Request): boolean {
 
 export async function POST(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const env = process.env.VESTA_WEBHOOK_ENV === "prod" ? "prod" : "beta";
+  const env = await backgroundVestaEnv();
   const vesta = await loadVestaPipelineFor(env);
   if (vesta.error) return NextResponse.json({ ok: false, error: vesta.error }, { status: 502 });
   const r = await saveHlaLoans(env, vesta.loans);

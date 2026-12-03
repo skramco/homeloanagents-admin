@@ -60,7 +60,8 @@ export function vestaConfig(env: VestaEnv): VestaConfig {
     apiVersion: process.env.VESTA_API_VERSION || DEFAULT_API_VERSION,
     userId: process.env[`${P}USER_ID`] || d.userId,
     pipelineViewId: process.env[`${P}PIPELINE_VIEW_ID`] || d.pipelineViewId || null,
-    sortColumnId: process.env[`${P}SORT_COLUMN_ID`] || d.sortColumnId || null,
+    // The default sort column belongs to the default view, so it's dropped when Netlify names another view.
+    sortColumnId: process.env[`${P}SORT_COLUMN_ID`] || (process.env[`${P}PIPELINE_VIEW_ID`] ? null : d.sortColumnId || null),
   };
 }
 

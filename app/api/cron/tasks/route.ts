@@ -11,6 +11,7 @@
 import { activeLoan } from "@/lib/tasks/stages";
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { backgroundVestaEnv } from "@/lib/vesta/view-settings";
 import { loadVestaPipelineFor } from "@/lib/vesta/pipeline";
 import { vestaFetch } from "@/lib/vesta/config";
 import { checklistForLoan } from "@/lib/tasks/service";
@@ -37,7 +38,7 @@ export async function POST(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const db = await tasksDb();
   if (!db.ok) return NextResponse.json({ ok: false, error: db.why }, { status: 503 });
-  const env = process.env.VESTA_WEBHOOK_ENV === "prod" ? "prod" : "beta";
+  const env = await backgroundVestaEnv();
   const pipe = await loadVestaPipelineFor(env);
   if (pipe.error) return NextResponse.json({ ok: false, error: pipe.error }, { status: 502 });
   const all = pipe.loans.filter((l) => activeLoan(l));

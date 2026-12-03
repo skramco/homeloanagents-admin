@@ -17,6 +17,7 @@ export function Sidebar({ loanCount }: { loanCount: number }) {
     { href: "/inbox", label: "Inbox", count: "", hot: false },
     { href: "/bots", label: "Bots", count: "", hot: false },
     { href: "/reports", label: "Reports", count: "", hot: false },
+    { href: "/settings", label: "Settings", count: "", hot: false },
   ];
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));

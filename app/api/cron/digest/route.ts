@@ -6,6 +6,7 @@
 
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { backgroundVestaEnv } from "@/lib/vesta/view-settings";
 import { sendDigest } from "@/lib/digest";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ function authorized(req: Request): boolean {
 
 export async function POST(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const env = process.env.VESTA_WEBHOOK_ENV === "prod" ? "prod" : "beta";
+  const env = await backgroundVestaEnv();
   const force = new URL(req.url).searchParams.get("force") === "1";
   const hour = Number(new Date().toLocaleString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hour12: false }));
   if (!force && hour !== 7) return NextResponse.json({ ok: true, note: `It's ${hour}:00 in Los Angeles; the digest goes at 7.` });
