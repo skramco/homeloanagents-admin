@@ -316,14 +316,15 @@ export async function recordBotDone(loanRef: string, templateId: string, bot: { 
   );
 }
 
-export async function saveOverrides(loanRef: string, overrides: FactOverrides, event: { actor: string; detail: Record<string, unknown> }): Promise<string | null> {
+export async function saveOverrides(loanRef: string, overrides: FactOverrides, event: { actor: string; detail: Record<string, unknown> } | { actor: string; detail: Record<string, unknown> }[]): Promise<string | null> {
   const db = await tasksDb();
   if (!db.ok) return db.why;
   const s = getSupabaseAdmin();
   const r = await s.from("loan_checklists").update({ fact_overrides: overrides, updated_at: new Date().toISOString() }).eq("loan_ref", loanRef).select("loan_ref");
   if (r.error) return r.error.message;
   if (!r.data?.length) return "This loan's checklist hasn't been saved yet. Open the loan once, then try again.";
-  await s.from("loan_task_events").insert({ loan_ref: loanRef, template_id: null, kind: "fact", ...event });
+  const events = Array.isArray(event) ? event : [event];
+  if (events.length) await s.from("loan_task_events").insert(events.map((e) => ({ loan_ref: loanRef, template_id: null, kind: "fact", ...e })));
   return null;
 }
 

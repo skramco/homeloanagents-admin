@@ -16,6 +16,7 @@ import {
   markTaskDone,
   proposePlanAction,
   setLoanFact,
+  setLoanFacts,
   setTaskStatus,
   signOffTask,
   waiveTask,
@@ -450,11 +451,30 @@ function Fact({ k, v }: { k: string; v: string }) {
 
 function FactsPanel({ loanRef, facts, toConfirm }: { loanRef: string; facts: LoanFacts; toConfirm: LoanTasksProps["toConfirm"] }) {
   const { pending, msg, run } = useAct();
-  const basicsMissing = !facts.loanType || !facts.occupancy || !facts.state;
   const [dateKey, setDateKey] = useState("oldest_doc_date");
   const [dateVal, setDateVal] = useState("");
-  const [showAll, setShowAll] = useState(false);
-  const shown = showAll ? toConfirm : toConfirm.slice(0, 4);
+  // Answers picked here stay on this page until Save sends them all in one call.
+  const [draft, setDraft] = useState<Record<string, string | boolean | null>>({});
+  const loanType = "loanType" in draft ? (draft.loanType as string | null) : facts.loanType;
+  const occupancy = "occupancy" in draft ? (draft.occupancy as string | null) : facts.occupancy;
+  const basicsMissing = !loanType || !occupancy || !facts.state;
+  const stage = (key: string, value: string | boolean | null, saved: unknown) =>
+    setDraft((d) => {
+      const n = { ...d };
+      if (value === saved || (key in d && d[key] === value && key.startsWith("flag:"))) delete n[key];
+      else n[key] = value;
+      return n;
+    });
+  const count = Object.keys(draft).length;
+  const save = () =>
+    run(async () => {
+      const r = await setLoanFacts(loanRef, Object.entries(draft).map(([key, value]) => ({ key, value })));
+      if (r.ok) setDraft({});
+      return r;
+    });
+  const questions = toConfirm.filter((c) => c.fact !== "loan_type");
+  const answered = questions.filter((c) => `flag:${c.fact}` in draft).length;
+  const setAll = (v: boolean) => setDraft((d) => ({ ...d, ...Object.fromEntries(questions.map((c) => [`flag:${c.fact}`, v])) }));
   return (
     <section className="card" style={{ gap: 10 }}>
       <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
@@ -463,13 +483,13 @@ function FactsPanel({ loanRef, facts, toConfirm }: { loanRef: string; facts: Loa
       </div>
       <div className="btn-row" style={{ alignItems: "center" }}>
         <label className="small">Loan type{" "}
-          <select className="input" value={facts.loanType ?? ""} disabled={pending} onChange={(e) => run(() => setLoanFact(loanRef, "loanType", e.target.value || null))}>
+          <select className="input" value={loanType ?? ""} disabled={pending} onChange={(e) => stage("loanType", e.target.value || null, facts.loanType)}>
             <option value="">Unknown</option>
             {Object.entries(LOAN_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
         <label className="small">Occupancy{" "}
-          <select className="input" value={facts.occupancy ?? ""} disabled={pending} onChange={(e) => run(() => setLoanFact(loanRef, "occupancy", e.target.value || null))}>
+          <select className="input" value={occupancy ?? ""} disabled={pending} onChange={(e) => stage("occupancy", e.target.value || null, facts.occupancy)}>
             <option value="">Unknown</option>
             <option value="primary">Primary residence</option>
             <option value="second_home">Second home</option>
@@ -480,24 +500,37 @@ function FactsPanel({ loanRef, facts, toConfirm }: { loanRef: string; facts: Loa
         {facts.county ? <span className="small">County <strong>{facts.county}</strong></span> : null}
         {basicsMissing ? <span className="small" style={{ color: "#7A4A00" }}>Fill these in so the right tasks apply.</span> : null}
       </div>
-      {shown.map((c) => (
-        <div key={c.fact} className="confirm-line">
-          <span className="small">
-            <strong>{c.label}</strong>{" "}
-            <span className="muted" title={c.taskNames.join("\n")} style={{ textDecoration: "underline dotted", cursor: "help" }}>{c.effect}</span>
-          </span>
-          {c.fact === "loan_type" ? null : (
-            <span className="btn-row" style={{ gap: 6 }}>
-              <button type="button" className="chip sm" disabled={pending} onClick={() => run(() => setLoanFact(loanRef, `flag:${c.fact}`, true))}>Yes</button>
-              <button type="button" className="chip sm" disabled={pending} onClick={() => run(() => setLoanFact(loanRef, `flag:${c.fact}`, false))}>No</button>
-            </span>
-          )}
+      {questions.length > 1 ? (
+        <div className="btn-row" style={{ gap: 6, alignItems: "center" }}>
+          <span className="small muted">{answered} of {questions.length} answered ·</span>
+          <button type="button" className="btn link" style={{ minHeight: 0, padding: 0 }} disabled={pending} onClick={() => setAll(false)}>All No</button>
+          <button type="button" className="btn link" style={{ minHeight: 0, padding: 0 }} disabled={pending} onClick={() => setAll(true)}>All Yes</button>
         </div>
-      ))}
-      {toConfirm.length > shown.length || showAll ? (
-        <button type="button" className="btn link" style={{ alignSelf: "flex-start", paddingLeft: 0 }} onClick={() => setShowAll(!showAll)}>
-          {showAll ? "Show fewer" : `Show all ${toConfirm.length} questions`}
-        </button>
+      ) : null}
+      {toConfirm.map((c) => {
+        const key = `flag:${c.fact}`;
+        const v = draft[key];
+        return (
+          <div key={c.fact} className="confirm-line">
+            <span className="small">
+              <strong>{c.label}</strong>{" "}
+              <span className="muted" title={c.taskNames.join("\n")} style={{ textDecoration: "underline dotted", cursor: "help" }}>{c.effect}</span>
+            </span>
+            {c.fact === "loan_type" ? null : (
+              <span className="btn-row" style={{ gap: 6 }}>
+                <button type="button" className="chip sm" aria-pressed={v === true} disabled={pending} onClick={() => stage(key, true, undefined)}>Yes</button>
+                <button type="button" className="chip sm" aria-pressed={v === false} disabled={pending} onClick={() => stage(key, false, undefined)}>No</button>
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {count ? (
+        <div className="btn-row" style={{ alignItems: "center", position: "sticky", bottom: 0, background: "var(--surface)", padding: "8px 0" }}>
+          <button type="button" className="btn primary" disabled={pending} onClick={save}>{pending ? "Saving…" : `Save ${count} answer${count === 1 ? "" : "s"}`}</button>
+          <button type="button" className="btn link" disabled={pending} onClick={() => setDraft({})}>Discard</button>
+          <span className="small muted">Nothing changes until you save.</span>
+        </div>
       ) : null}
       <details>
         <summary className="small" style={{ cursor: "pointer" }}>Answered facts and dates ({Object.keys(facts.flags).length + Object.keys(facts.dates).length})</summary>
