@@ -134,34 +134,53 @@ export async function logNudge(loanRef: string, templateId: string, via: string)
 const LOAN_TYPES: LoanType[] = ["purchase", "rate_term", "cash_out"];
 
 /** Sets (or clears, with null) a loan fact by hand. Everything recomputes on the next load. */
-export async function setLoanFact(loanRef: string, key: string, value: string | boolean | null): Promise<ActionResult> {
-  const me = await who();
-  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
-  const { state } = await current(loanRef);
-  const o: FactOverrides = { ...state.overrides, dates: { ...(state.overrides.dates ?? {}) }, flags: { ...(state.overrides.flags ?? {}) }, by: { ...(state.overrides.by ?? {}) } };
+export type FactChange = { key: string; value: string | boolean | null };
+
+/** Applies one change to the overrides in place. Returns an error, or null. */
+function applyFactChange(o: FactOverrides, key: string, value: string | boolean | null, me: string): string | null {
   if (key === "loanType") {
-    if (value !== null && !LOAN_TYPES.includes(value as LoanType)) return { ok: false, error: "Unknown loan type." };
-    o.loanType = value as LoanType | null;
+    if (value !== null && !LOAN_TYPES.includes(value as LoanType)) return "Unknown loan type.";
+    if (value === null) delete o.loanType;
+    else o.loanType = value as LoanType;
   } else if (key === "occupancy") {
-    if (value !== null && !["primary", "second_home", "investment"].includes(String(value))) return { ok: false, error: "Unknown occupancy." };
-    o.occupancy = value as FactOverrides["occupancy"];
+    if (value !== null && !["primary", "second_home", "investment"].includes(String(value))) return "Unknown occupancy.";
+    if (value === null) delete o.occupancy;
+    else o.occupancy = value as FactOverrides["occupancy"];
   } else if (key === "state") {
-    o.state = typeof value === "string" ? value.toUpperCase().slice(0, 2) : null;
+    if (value === null) delete o.state;
+    else o.state = typeof value === "string" ? value.toUpperCase().slice(0, 2) : null;
   } else if (key.startsWith("date:")) {
-    if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return { ok: false, error: "Use a date like 2026-12-15." };
+    if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return "Use a date like 2026-12-15.";
     o.dates![key.slice(5) as DateKey] = value as string | null;
   } else if (key.startsWith("flag:")) {
     if (value === null) delete o.flags![key.slice(5)];
     else o.flags![key.slice(5)] = value === true || value === "true";
-  } else return { ok: false, error: "Unknown fact." };
-  if (value === null && !key.startsWith("flag:")) {
-    if (key === "loanType") delete o.loanType;
-    if (key === "occupancy") delete o.occupancy;
-    if (key === "state") delete o.state;
-  }
+  } else return `Unknown fact: ${key}.`;
   o.by![key] = me;
-  const r = await saveOverrides(loanRef, o, { actor: me, detail: { key, value } });
-  return done(loanRef, r);
+  return null;
+}
+
+/**
+ * Saves any number of fact answers for a loan in one write. Every change is checked first,
+ * so either all of them save or none do, and each one is logged as its own history line.
+ */
+export async function setLoanFacts(loanRef: string, changes: FactChange[]): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (!changes.length) return { ok: false, error: "Nothing to save." };
+  if (changes.length > 200) return { ok: false, error: "Too many changes at once." };
+  const { state } = await current(loanRef);
+  const o: FactOverrides = { ...state.overrides, dates: { ...(state.overrides.dates ?? {}) }, flags: { ...(state.overrides.flags ?? {}) }, by: { ...(state.overrides.by ?? {}) } };
+  for (const c of changes) {
+    const err = applyFactChange(o, c.key, c.value, me);
+    if (err) return { ok: false, error: err };
+  }
+  const r = await saveOverrides(loanRef, o, changes.map((c) => ({ actor: me, detail: { key: c.key, value: c.value, ...(changes.length > 1 ? { batch: changes.length } : {}) } })));
+  return done(loanRef, r, changes.length > 1 ? `Saved ${changes.length} answers.` : undefined);
+}
+
+export async function setLoanFact(loanRef: string, key: string, value: string | boolean | null): Promise<ActionResult> {
+  return setLoanFacts(loanRef, [{ key, value }]);
 }
 
 // ── admin: task map, bots, settings ──
