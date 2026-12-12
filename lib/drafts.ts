@@ -21,9 +21,10 @@ import { loadBotSettings, loadManyLoanStates, loadSettings } from "./tasks/store
 import { agentMessages, borrowerAsks } from "./tasks/runner";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./tasks/map";
 import { conditionDetail, conditionSummary, isBorrowerCondition, isClosed } from "./conditions";
+import { isNewApplication, welcomeDraft } from "./welcome";
 
-export type TaskType = "Daily update" | "Condition request" | "Support reply" | "Agent follow-up";
-export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Support reply", "Agent follow-up"];
+export type TaskType = "Daily update" | "Condition request" | "Support reply" | "Agent follow-up" | "Welcome";
+export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Support reply", "Agent follow-up", "Welcome"];
 
 /** The borrower message a support reply answers. */
 export type Inbound = {
@@ -174,6 +175,8 @@ function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAs
     taskIds: asks.map((a) => a.id),
     ...(noEmail ?? monitor(body)),
   });
+  // A new application also gets the one-time welcome email (lib/welcome.ts).
+  if (isNewApplication(loan, vLoan)) drafts.unshift(welcomeDraft(loan, vLoan, owner));
   return drafts;
 }
 
