@@ -8,11 +8,12 @@
 
 import { createSign } from "node:crypto";
 import type { InboundMessage } from "./types";
+import { automatedReason, GMAIL_SKIP } from "./automated";
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || "https://oauth2.googleapis.com/token";
 const GMAIL = process.env.GMAIL_API_BASE || "https://gmail.googleapis.com/gmail/v1";
-const MAX = 25;
+const MAX = 40;
 
 export const supportMailbox = () => process.env.SUPPORT_MAILBOX || "support@homeloanagents.com";
 
@@ -96,11 +97,19 @@ function toSupport(p: Part): boolean {
 
 /** Email sent to support@homeloanagents.com in the last 7 days, newest first. */
 export async function loadSupportEmail(): Promise<InboundMessage[]> {
+  return (await loadSupportEmailCounted()).messages;
+}
+
+/**
+ * The same, plus how many automated messages (DMARC reports, bounces, no-reply mail) were
+ * left out, so they never turn into borrower questions.
+ */
+export async function loadSupportEmailCounted(): Promise<{ messages: InboundMessage[]; skipped: number }> {
   const token = await accessToken();
   const user = encodeURIComponent(supportMailbox());
   const auth = { Authorization: `Bearer ${token}` };
   const any = SUPPORT_ADDRESSES.flatMap((a) => [`to:${a}`, `cc:${a}`, `deliveredto:${a}`, `list:${a}`]).join(" ");
-  const q = encodeURIComponent(`in:inbox newer_than:7d -from:me -category:promotions {${any}}`);
+  const q = encodeURIComponent(`in:inbox newer_than:7d -from:me -category:promotions ${GMAIL_SKIP} {${any}}`);
   const list = await fetch(`${GMAIL}/users/${user}/messages?maxResults=${MAX}&q=${q}`, { headers: auth, cache: "no-store" });
   if (!list.ok) throw new Error(`Gmail answered ${list.status}`);
   const ids = (((await list.json()) as { messages?: { id: string }[] }).messages ?? []).map((m) => m.id);
@@ -113,6 +122,8 @@ export async function loadSupportEmail(): Promise<InboundMessage[]> {
       if (!toSupport(p)) return null;
       const raw = findText(p, "text/plain") ?? (findText(p, "text/html") ?? m.snippet ?? "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ");
       const from = header(p, "From");
+      const facts = Object.fromEntries(["content-type", "auto-submitted", "x-original-sender", "x-original-from", "return-path"].map((n) => [n, header(p, n)]));
+      if (automatedReason({ from, subject: header(p, "Subject"), text: raw, headers: facts })) return "skipped" as const;
       return {
         id: `gmail-${m.id}`,
         channel: "Email" as const,
@@ -126,5 +137,8 @@ export async function loadSupportEmail(): Promise<InboundMessage[]> {
       };
     }),
   );
-  return msgs.filter((m): m is NonNullable<typeof m> => m !== null);
+  return {
+    messages: msgs.filter((m): m is Exclude<typeof m, null | "skipped"> => m !== null && m !== "skipped"),
+    skipped: msgs.filter((m) => m === "skipped").length,
+  };
 }

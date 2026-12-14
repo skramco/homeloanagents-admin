@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { NowRow } from "@/components/DecisionRow";
+import { DecisionList } from "@/components/DecisionList";
+import { loadHidden } from "@/lib/archive";
 import { isMine, KIND_LABEL, loadDecisions, type DecisionKind } from "@/lib/decisions";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { BatchReview } from "@/components/BatchReview";
@@ -23,7 +24,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: Pr
   const me = session?.name ?? "Mark";
   const who = sp.who === "mine" ? "mine" : "everyone";
   const kind = KINDS.find((k) => k === sp.kind) ?? null;
-  const [d, { loans }, ladder] = await Promise.all([loadDecisions(), loadLoans(), loadLadder()]);
+  const [d, { loans }, ladder, hidden] = await Promise.all([loadDecisions(), loadLoans(), loadLadder(), loadHidden("question")]);
   const loanNames = Object.fromEntries(loans.map((l) => [l.id, l.name]));
   const batchType = kind === "batch" && sp.type ? sp.type : null;
   let plansView: { open: PlanView[]; recent: PlanView[] } | null = null;
@@ -75,7 +76,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: Pr
       {plansView || batchType ? null : <section className="card" style={{ gap: 4 }}>
         <span className="section-label">{kind ? KIND_LABEL[kind] : "Everything"} · {shown.length}</span>
         {shown.length === 0 ? <span className="muted small">Nothing waiting here.</span> : null}
-        {shown.map((i) => <NowRow key={i.id} i={i} />)}
+        <DecisionList items={shown} questions={d.drafts.questions.filter((q) => shown.some((i) => i.id === `draft:${q.id}`))} archivable={hidden.available} />
       </section>}
     </div>
   );
