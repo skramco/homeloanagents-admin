@@ -11,13 +11,13 @@ import { VESTA_PROD_ROLES, vestaStatus } from "@/lib/vesta/config";
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { loans } = await loadLoans();
+  const { loans, liveCount } = await loadLoans();
   const session = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
   const vesta = await vestaStatus();
   return (
     <WorkspaceProvider signedInAs={(session?.name as Role) ?? "Mark"}>
       <div className="shell">
-        <Sidebar loanCount={loans.length} />
+        <Sidebar loanCount={loans.length} leadCount={liveCount} />
         <main className="main">
           <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
             <VestaSwitch status={vesta} canUseProd={VESTA_PROD_ROLES.includes(session?.name ?? "")} />

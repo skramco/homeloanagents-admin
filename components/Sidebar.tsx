@@ -6,12 +6,13 @@ import { usePathname } from "next/navigation";
 import { useWorkspace } from "./Workspace";
 import { ROLES, ROLE_NOTES } from "@/lib/sample-data";
 
-export function Sidebar({ loanCount }: { loanCount: number }) {
+export function Sidebar({ loanCount, leadCount }: { loanCount: number; leadCount: number }) {
   const pathname = usePathname();
   const ws = useWorkspace();
   const items = [
     { href: "/", label: "Command center", count: "", hot: false },
     { href: "/loans", label: "Pipeline", count: String(loanCount), hot: false },
+    { href: "/leads", label: "Leads", count: leadCount ? String(leadCount) : "", hot: false, sub: true },
     { href: "/decisions", label: "Decisions", count: "", hot: false },
     { href: "/tasks", label: "Tasks", count: "", hot: false },
     { href: "/inbox", label: "Inbox", count: "", hot: false },
@@ -34,7 +35,7 @@ export function Sidebar({ loanCount }: { loanCount: number }) {
         </span>
       </Link>
       {items.map((it) => (
-        <Link key={it.href} href={it.href} className="nav-link" aria-current={isActive(it.href) ? "page" : undefined}>
+        <Link key={it.href} href={it.href} className={"sub" in it && it.sub ? "nav-link sub" : "nav-link"} aria-current={isActive(it.href) ? "page" : undefined}>
           <span>{it.label}</span>
           {it.count ? <span className={it.hot ? "nav-count hot" : "nav-count"}>{it.count}</span> : null}
         </Link>
