@@ -14,6 +14,7 @@
 
 import type { Loan } from "./types";
 import type { Draft, Json } from "./drafts";
+import { FIELD_LABEL, type FieldId, type Applied } from "./welcome-state";
 
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -84,5 +85,103 @@ export function welcomeDraft(loan: Loan, vLoan: Json, reviewer: Draft["reviewer"
         ? { monitor: "passed" as const }
         : { monitor: "passed" as const, note: "No welcome video set (WELCOME_VIDEO_URL), so this goes without one." }
       : { monitor: "blocked" as const, note: "No borrower email in Vesta, so this can't be sent." }),
+  };
+}
+
+// ── step 2: ask for what's missing ──
+
+
+export const detailsDraftId = (vestaId: string) => `details-${vestaId.toLowerCase()}`;
+
+const FIELD_ASK: Record<FieldId, string> = {
+  citizenship: "Your citizenship or residency status",
+  occupancy: "Whether the home will be your main home, a second home or an investment",
+  creditScore: "Your estimated credit score (a range is fine; we don't pull credit for this)",
+  monthlyIncome: "Your monthly income before taxes",
+  monthlyDebts: "Your monthly debt payments (car, student loans, credit card minimums)",
+  military: "Whether you've served in the military (you may qualify for a VA loan)",
+  phone: "The best phone number to reach you",
+};
+
+/** Step 2: the email with the link to the details page. Blocked without a link. */
+export function detailsDraft(loan: Loan, vLoan: Json, missing: FieldId[], link: string | null, reviewer: Draft["reviewer"]): Draft {
+  const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
+  const first = str(borrower?.firstName) ?? loan.name.split(" ")[0] ?? "there";
+  const email = str(borrower?.emailAddress);
+  const body = [
+    `Hi ${first},`,
+    "Thanks again for your application. To find the loan program with the lowest payment for you, we need a few more details:",
+    missing.map((f) => `- ${FIELD_ASK[f]}`).join("\n"),
+    `It takes about two minutes. Fill it in here: ${link ?? "(link)"}`,
+    "The link is just for you and works for 14 days. If you'd rather, reply to this email with the answers.",
+    "The HomeLoanAgents team",
+  ].join("\n\n");
+  const problem = !email ? "No borrower email in Vesta, so this can't be sent." : !link ? "The details link can't be made: set BORROWER_LINK_SECRET (32+ characters) in Netlify." : null;
+  return {
+    id: detailsDraftId(loan.id.replace(/^v-/, "")),
+    loanId: loan.id,
+    taskType: "Details request",
+    bot: "Intake",
+    channel: "Email",
+    reviewer,
+    to: email,
+    subject: "A few quick details to find your best loan",
+    body,
+    ...(problem ? { monitor: "blocked" as const, note: problem } : { monitor: "passed" as const, note: `Asks for: ${missing.map((f) => FIELD_LABEL[f]).join(", ")}.` }),
+  };
+}
+
+// ── step 5: the summary to the borrower, LO on CC ──
+
+export const summaryDraftId = (vestaId: string, quoteId: string) => `summary-${vestaId.toLowerCase()}-${quoteId.slice(0, 8)}`;
+
+const usd = (n: number | null | undefined, cents = false) =>
+  typeof n === "number" ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: cents ? 2 : 0 }).format(n) : null;
+
+/** Points as the borrower sees them: a cost, a credit, or no points. */
+export function pointsText(points: number, amount: number | null): string {
+  const p = Math.round(points * 1000) / 1000;
+  if (Math.abs(p) < 0.0005) return "no points (par pricing)";
+  const dollars = amount ? usd((Math.abs(p) / 100) * amount) : null;
+  return p > 0 ? `${p} points${dollars ? ` (${dollars})` : ""} paid by you` : `a lender credit of ${Math.abs(p)} points${dollars ? ` (${dollars})` : ""}`;
+}
+
+export function summaryDraft(loan: Loan, vLoan: Json, applied: Applied): Draft {
+  const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
+  const first = str(borrower?.firstName) ?? loan.name.split(" ")[0] ?? "there";
+  const email = str(borrower?.emailAddress);
+  const lo = loanOfficer(vLoan);
+  const q = applied.quote;
+  const amount = typeof vLoan.loanAmount === "number" ? vLoan.loanAmount : null;
+  const years = Math.round(q.termMonths / 12);
+  const lines = [
+    `- Program: ${q.programName.replace(/^\S+\s+(?=Conv|Non-Conv|FHA|VA|USDA|Jumbo)/, "")}, ${years}-year fixed`,
+    `- Interest rate: ${q.rate}%${q.apr ? ` (APR ${q.apr}%)` : ""}`,
+    `- Price: ${pointsText(q.points, amount)}`,
+    `- Monthly principal and interest: ${usd(q.payment, true)}`,
+    ...(amount ? [`- Loan amount: ${usd(amount)}`] : []),
+    ...(applied.fees?.total ? [`- Estimated closing costs: ${usd(applied.fees.total)}`] : []),
+    ...(applied.fees?.cashToClose ? [`- Estimated cash to close: ${usd(applied.fees.cashToClose)}`] : []),
+  ];
+  const body = [
+    `Hi ${first},`,
+    `We priced your loan across our lenders and picked the program with the lowest monthly payment at or near par pricing (no points, or close to it). Here's what we found today:`,
+    lines.join("\n"),
+    "This rate is not locked, so it can change until we lock it. It is not a Loan Estimate: your official Loan Estimate will follow with every fee itemized. The monthly payment above doesn't include taxes, insurance or mortgage insurance.",
+    `${lo ? `${lo.name}, your loan officer, is copied here.` : "Your loan officer is copied here."} Reply with any questions, or tell us if you'd like to compare a different term or pay points for a lower rate.`,
+    "The HomeLoanAgents team",
+  ].join("\n\n");
+  return {
+    id: summaryDraftId(loan.id.replace(/^v-/, ""), q.quoteId),
+    loanId: loan.id,
+    taskType: "Pricing summary",
+    bot: "Lock & Pricing",
+    channel: "Email",
+    reviewer: "Mark",
+    to: email,
+    cc: lo?.email ?? null,
+    subject: "Your loan program, rate and price",
+    body,
+    ...(email ? { monitor: "flagged" as const, note: "Rate, price and payment: Mark approves." } : { monitor: "blocked" as const, note: "No borrower email in Vesta, so this can't be sent." }),
   };
 }
