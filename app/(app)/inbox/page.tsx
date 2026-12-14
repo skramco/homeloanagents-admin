@@ -123,6 +123,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             {s.name}
             {s.name.startsWith("Email") ? ` (${result.mailbox})` : ""}
             {s.error ? `: ${s.error}` : ""}
+            {s.skipped ? <span className="muted"> · {s.skipped} automated (DMARC reports, bounces, no-reply mail) left out</span> : null}
           </span>
         ))}
       </div>
