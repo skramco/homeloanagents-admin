@@ -36,7 +36,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       <div className="btn-row" aria-label="Lead views">
         <Link href="/leads" className="chip" aria-pressed={view === "active"} aria-current={view === "active" ? "page" : undefined}>Active <strong>{active.length}</strong></Link>
         <Link href="/leads?view=archived" className="chip" aria-pressed={view === "archived"} aria-current={view === "archived" ? "page" : undefined}>Archived <strong>{archived.length}</strong></Link>
-        <Link href="/loans" className="btn link">Back to Loans</Link>
+        <Link href="/loans" className="btn link">Back to Pipeline</Link>
       </div>
       {error ? <div className="banner warn">Couldn&rsquo;t load leads: {error}</div> : null}
       {!hidden.available && hidden.problem ? <div className="banner warn">Archiving isn&rsquo;t available yet. {hidden.problem}</div> : null}

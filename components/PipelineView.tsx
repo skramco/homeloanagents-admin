@@ -20,9 +20,15 @@ export type LoanTaskRow = {
 
 export type PipelineRow = { loan: Loan; tasks: LoanTaskRow | null; aging: LoanAging | null };
 
+const isLead = (r: PipelineRow) => r.loan.source === "call_leads";
+/** Stage-card index for a row: -1 is the Lead card (voice-agent leads not in Vesta yet). */
+const LEAD_STAGE = -1;
+const stageOf = (r: PipelineRow) => (isLead(r) ? LEAD_STAGE : r.aging?.stageIndex);
+const ownerOf = (r: PipelineRow) => (isLead(r) ? null : r.aging?.owner ?? null);
+
 type ViewId = "all" | "mine" | "stuck" | "late" | "us" | "closing" | "locks" | "borrower" | "leads";
 const VIEWS: { id: ViewId; label: string; test: (r: PipelineRow, me: string) => boolean }[] = [
-  { id: "all", label: "All active", test: (r) => r.aging?.active ?? false },
+  { id: "all", label: "All active", test: (r) => isLead(r) || (r.aging?.active ?? false) },
   { id: "mine", label: "My loans", test: (r, me) => Boolean(r.aging?.active && r.aging.owner === me) },
   { id: "stuck", label: "Stuck over target", test: (r) => Boolean(r.aging?.stuck) },
   { id: "late", label: "Late hard gates", test: (r) => (r.aging?.lateHardGates ?? 0) > 0 || (r.tasks?.behind.length ?? 0) > 0 },
@@ -30,7 +36,7 @@ const VIEWS: { id: ViewId; label: string; test: (r: PipelineRow, me: string) => 
   { id: "closing", label: "Closing in 10 days", test: (r) => r.aging?.closeDays !== null && r.aging?.closeDays !== undefined && r.aging.closeDays >= 0 && r.aging.closeDays <= 10 },
   { id: "locks", label: "Locks expiring in 5 days", test: (r) => r.aging?.lockDays !== null && r.aging?.lockDays !== undefined && r.aging.lockDays >= 0 && r.aging.lockDays <= 5 },
   { id: "borrower", label: "Borrower quiet 3+ days", test: (r) => r.aging?.waiting.who === "Borrower" && (r.aging.waiting.days ?? 0) >= 3 },
-  { id: "leads", label: "Voice-agent leads", test: (r) => r.loan.source === "call_leads" },
+  { id: "leads", label: "Voice-agent leads", test: isLead },
 ];
 
 type Saved = { name: string; view: ViewId; stage: number | null; q: string };
@@ -80,17 +86,19 @@ export function PipelineView({ rows, trackingNote, owners }: { rows: PipelineRow
   };
 
   const v = VIEWS.find((x) => x.id === view) ?? VIEWS[0];
-  const base = rows.filter((r) => v.test(r, me) && (!owner || r.aging?.owner === owner));
+  const base = rows.filter((r) => v.test(r, me) && (!owner || ownerOf(r) === owner));
   const needle = q.trim().toLowerCase();
   const shown = useMemo(
     () =>
       base
-        .filter((r) => stage === null || r.aging?.stageIndex === stage)
+        .filter((r) => stage === null || stageOf(r) === stage)
         .filter((r) => !needle || [r.loan.name, r.loan.vesta, r.loan.email ?? "", r.loan.phone ?? "", r.loan.state, r.loan.program].join(" ").toLowerCase().includes(needle))
-        .sort((a, b) => (b.aging?.urgency ?? 0) - (a.aging?.urgency ?? 0) || (a.tasks?.summary.next?.daysLeft ?? 999) - (b.tasks?.summary.next?.daysLeft ?? 999)),
+        .sort((a, b) => Number(isLead(a)) - Number(isLead(b)) || (b.aging?.urgency ?? 0) - (a.aging?.urgency ?? 0) || (a.tasks?.summary.next?.daysLeft ?? 999) - (b.tasks?.summary.next?.daysLeft ?? 999)),
     [base, stage, needle],
   );
 
+  const leadRows = base.filter(isLead);
+  const leadsWithoutRecap = leadRows.filter((r) => !r.loan.botNow.startsWith("Recap emailed")).length;
   const stageCards = VESTA_STAGES.slice(0, 8).map((s, i) => {
     const mine = base.filter((r) => r.aging?.stageIndex === i);
     const over = mine.filter((r) => r.aging?.stageOver).length;
@@ -133,7 +141,7 @@ export function PipelineView({ rows, trackingNote, owners }: { rows: PipelineRow
           type="button"
           className="chip"
           onClick={() => {
-            const name = `${v.label}${stage !== null ? ` · ${VESTA_STAGES[stage].name}` : ""}${q ? ` · “${q}”` : ""}`;
+            const name = `${v.label}${stage === LEAD_STAGE ? " · Lead" : stage !== null ? ` · ${VESTA_STAGES[stage].name}` : ""}${q ? ` · “${q}”` : ""}`;
             if (!saved.some((s) => s.name === name)) persist([...saved, { name, view, stage, q }]);
           }}
         >
@@ -142,11 +150,17 @@ export function PipelineView({ rows, trackingNote, owners }: { rows: PipelineRow
       </div>
 
       <section className="stack" style={{ gap: 8 }}>
-        <span className="section-label mono">Vesta stages · click to filter · bar: on time, at target, over target</span>
+        <span className="section-label mono">Leads and Vesta stages · click to filter · bar: on time, at target, over target</span>
         <div className="stage-cards">
           <button type="button" className="stage-card" aria-pressed={stage === null} onClick={() => setStage(null)}>
             <strong>All stages</strong>
-            <span>{base.length} loan{base.length === 1 ? "" : "s"}</span>
+            <span>{base.length} loan{base.length === 1 ? "" : "s"}{leadRows.length ? ` · ${leadRows.length} lead${leadRows.length === 1 ? "" : "s"}` : ""}</span>
+          </button>
+          <button type="button" className={leadsWithoutRecap ? "stage-card lead hot" : "stage-card lead"} aria-pressed={stage === LEAD_STAGE} onClick={() => setStage(stage === LEAD_STAGE ? null : LEAD_STAGE)} title="Voice-agent callers not in Vesta yet">
+            <strong>Lead</strong>
+            <span>{leadRows.length} lead{leadRows.length === 1 ? "" : "s"}</span>
+            <span className="small muted">Not in Vesta yet</span>
+            <span className={leadsWithoutRecap ? "late-text small" : "small muted"}>{leadsWithoutRecap ? `${leadsWithoutRecap} no recap sent` : "All recaps sent"}</span>
           </button>
           {stageCards.map((c) => {
             const total = Math.max(1, c.ok + c.near + c.over);
@@ -229,7 +243,7 @@ export function PipelineView({ rows, trackingNote, owners }: { rows: PipelineRow
           {shown.length === 0 ? <div style={{ padding: "24px 16px" }} className="muted">No loans match this view.</div> : null}
         </div>
       </div>
-      <span className="small muted">Showing {shown.length} of {base.length} in this view. Days are business days. Dates are internal targets computed from Vesta, never promises to the borrower.</span>
+      <span className="small muted">Showing {shown.length} of {base.length} in this view. Voice-agent leads list below the loans, newest first; <Link href="/leads">archive or delete leads</Link>. Days are business days. Dates are internal targets computed from Vesta, never promises to the borrower.</span>
     </div>
   );
 }

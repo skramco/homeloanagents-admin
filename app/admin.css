@@ -32,6 +32,7 @@ h2 { font-size: 16px; font-weight: 700; }
 .nav-link { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border-radius: 8px; color: #D5E9DE; text-decoration: none; font-size: 14px; }
 .nav-link:hover { color: #fff; background: rgba(184, 246, 213, 0.08); }
 .nav-link[aria-current="page"] { background: rgba(184, 246, 213, 0.16); color: #fff; font-weight: 600; }
+.nav-link.sub { min-height: 36px; padding-left: 28px; font-size: 13px; }
 .nav-count { margin-left: auto; font-size: 12px; color: var(--text-on-deep-muted); }
 .nav-count.hot { color: var(--ink-900); background: var(--amber-500); border-radius: 999px; padding: 1px 8px; font-weight: 700; }
 .roles { margin-top: 18px; padding: 12px; border-radius: 10px; background: rgba(184, 246, 213, 0.08); border: 1px solid var(--line-on-deep); display: flex; flex-direction: column; gap: 8px; }
@@ -211,6 +212,8 @@ a.queue-row:hover { background: var(--emerald-50); }
 .stage-card { font: inherit; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--text); cursor: pointer; min-height: 44px; }
 .stage-card[aria-pressed="true"] { border: 2px solid var(--accent); background: var(--emerald-50); }
 .stage-card.hot { border-color: #C2412F; }
+.stage-card.lead { border-style: dashed; }
+.stage-card.lead[aria-pressed="true"] { border-style: solid; }
 .age-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--ink-200); }
 .age-bar i { display: block; height: 8px; }
 .age-bar .ok { background: #3FAE7E; }
