@@ -31,7 +31,7 @@ export default async function WelcomePage() {
           Inbox for a person&apos;s OK; Vesta changes run only when you click them here.
         </span>
       </header>
-      {welcomeVideo() ? null : <div className="banner warn">No welcome video yet. Set WELCOME_VIDEO_URL in Netlify (a YouTube link brings its own thumbnail).</div>}
+      {welcomeVideo() ? null : <div className="banner warn">No welcome video yet. Upload it to Mux and set WELCOME_VIDEO_MUX_PLAYBACK_ID in Netlify (or WELCOME_VIDEO_URL for another host).</div>}
       {errors.length ? <div className="banner warn">{errors.join(" · ")}</div> : null}
       <WelcomeBoard rows={rows} isMark={session?.name === "Mark"} env={env} />
     </div>

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pickBest, summarize, quoteRequest, type Quote } from "../lib/pricing";
 import { detailsToken, readToken, missingFields, estimateDti } from "../lib/welcome-state";
-import { pointsText, summaryDraft, welcomeDraft, youTubeThumb, detailsDraft } from "../lib/welcome";
+import { pointsText, summaryDraft, welcomeDraft, welcomeVideo, youTubeThumb, detailsDraft } from "../lib/welcome";
 import { emailHtml } from "../lib/email-template";
 
 const q = (p: Partial<Quote>): Quote => ({ quoteId: Math.random().toString(36).slice(2) + "aaaaaaaa", programName: "Den Conv 30yr Fixed (DU)", investorName: null, rate: 6.5, points: 0, apr: 6.55, payment: 1580, termMonths: 360, lockDays: 30, mortgageType: "Conventional", eligible: true, ...p });
@@ -81,4 +81,12 @@ test("emails: welcome has the video, details has the link, summary copies the LO
   assert.match(s.body, /not locked/);
   assert.equal(pointsText(-0.5, 400000), "a lender credit of 0.5 points ($2,000)");
   assert.equal(pointsText(0, 400000), "no points (par pricing)");
+});
+
+test("a Mux playback ID wins over WELCOME_VIDEO_URL", () => {
+  process.env.WELCOME_VIDEO_MUX_PLAYBACK_ID = "a4nOgmxGWg6gULfcBbAa00gXyfcwPnAFldF8RdsNyk8M";
+  const v = welcomeVideo()!;
+  assert.equal(v.url, "https://player.mux.com/a4nOgmxGWg6gULfcBbAa00gXyfcwPnAFldF8RdsNyk8M");
+  assert.match(v.thumbnail!, /^https:\/\/image\.mux\.com\/a4nOgmxGWg6gULfcBbAa00gXyfcwPnAFldF8RdsNyk8M\/animated\.gif/);
+  delete process.env.WELCOME_VIDEO_MUX_PLAYBACK_ID;
 });

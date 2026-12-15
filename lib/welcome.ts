@@ -19,12 +19,26 @@ import { FIELD_LABEL, type FieldId, type Applied } from "./welcome-state";
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
-/** The welcome video, set in Netlify. Without WELCOME_VIDEO_URL the email goes out without one. */
+/**
+ * The welcome video, set in Netlify. With a Mux playback ID (WELCOME_VIDEO_MUX_PLAYBACK_ID, from
+ * the Mux dashboard; the asset's playback policy must be public) the link opens Mux's player page
+ * and the email shows Mux's animated preview. Otherwise WELCOME_VIDEO_URL (YouTube links bring
+ * their own thumbnail). With neither, the email goes out without a video.
+ */
 export function welcomeVideo(): { url: string; thumbnail: string | null } | null {
+  const mux = process.env.WELCOME_VIDEO_MUX_PLAYBACK_ID?.trim();
+  if (mux && /^[A-Za-z0-9]{10,80}$/.test(mux)) return muxVideo(mux);
   const url = process.env.WELCOME_VIDEO_URL?.trim();
   if (!url || !/^https:\/\//.test(url)) return null;
   const thumb = process.env.WELCOME_VIDEO_THUMBNAIL_URL?.trim();
   return { url, thumbnail: thumb && /^https:\/\//.test(thumb) ? thumb : youTubeThumb(url) };
+}
+
+/** Mux: the hosted player page, and an animated preview for the email (a still where GIFs don't play). */
+export function muxVideo(playbackId: string): { url: string; thumbnail: string } {
+  const id = encodeURIComponent(playbackId);
+  const thumb = process.env.WELCOME_VIDEO_MUX_STILL === "true" ? `https://image.mux.com/${id}/thumbnail.jpg?width=1088` : `https://image.mux.com/${id}/animated.gif?width=544&fps=12`;
+  return { url: `https://player.mux.com/${id}`, thumbnail: thumb };
 }
 
 /** YouTube gives every video a still image, so a YouTube link needs no separate thumbnail. */
@@ -83,7 +97,7 @@ export function welcomeDraft(loan: Loan, vLoan: Json, reviewer: Draft["reviewer"
     ...(email
       ? video
         ? { monitor: "passed" as const }
-        : { monitor: "passed" as const, note: "No welcome video set (WELCOME_VIDEO_URL), so this goes without one." }
+        : { monitor: "passed" as const, note: "No welcome video set (WELCOME_VIDEO_MUX_PLAYBACK_ID or WELCOME_VIDEO_URL), so this goes without one." }
       : { monitor: "blocked" as const, note: "No borrower email in Vesta, so this can't be sent." }),
   };
 }
