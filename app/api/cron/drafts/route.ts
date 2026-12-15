@@ -42,7 +42,7 @@ export async function POST(req: Request) {
   let built = 0;
   const errors: string[] = [];
   const save = async (contexts: LoanContext[]) => {
-    const drafts = await draftsForContexts(contexts);
+    const drafts = await draftsForContexts(contexts, env);
     const err = await saveDrafts(env, contexts.map((c) => c.loan.id), drafts);
     if (!err) built += contexts.length;
     return err;

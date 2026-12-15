@@ -102,7 +102,7 @@ export async function loadReports(env: VestaEnv, stageTargets: Record<string, nu
 
   // Borrower replies that read as confused, credited to the last message we sent that loan before it.
   const sentByLoan = new Map<string, Msg[]>();
-  for (const m of msgRows) if (m.loan_ref && m.send_status === "sent" && !m.in_reply_to) sentByLoan.set(m.loan_ref, [...(sentByLoan.get(m.loan_ref) ?? []), m]);
+  for (const m of msgRows) if (m.loan_ref && m.send_status === "sent" && !m.in_reply_to?.text) sentByLoan.set(m.loan_ref, [...(sentByLoan.get(m.loan_ref) ?? []), m]);
   const conf = new Map<string, ConfusionStat>();
   for (const m of msgRows) {
     if (!m.in_reply_to?.text || !m.loan_ref) continue;

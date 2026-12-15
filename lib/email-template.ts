@@ -5,6 +5,8 @@
  * lib/call-recap/footers.ts; keep the two in sync.
  */
 
+import { welcomeVideo } from "./welcome";
+
 const NAMING_LINE = "United Fidelity Funding Corp. d/b/a HomeLoanAgents, NMLS #34381";
 const PHONE = "(417) 524-3687";
 const LOAN_OFFICER_LINE = "Loan officer: Mark Ramirez, NMLS #1192984";
@@ -80,6 +82,8 @@ function bodyHtml(body: string): string {
     .trim()
     .split(/\n{2,}/)
     .map((p) => {
+      const video = videoBlock(p);
+      if (video) return video;
       const out: string[] = [];
       let text: string[] = [];
       let items: string[] = [];
@@ -108,6 +112,23 @@ function bodyHtml(body: string): string {
       return out.join("");
     })
     .join("");
+}
+
+/**
+ * A paragraph that carries the welcome video shows as a clickable thumbnail with a play button.
+ * Email apps don't play video inside the message, so the thumbnail opens the video.
+ */
+function videoBlock(p: string): string | null {
+  const v = welcomeVideo();
+  if (!v?.thumbnail || !p.includes(v.url)) return null;
+  const text = p.replace(v.url, "").replace(/[\s:]+$/, "").trim();
+  const href = esc(v.url);
+  return (
+    (text ? `<p style="margin:0 0 8px;">${inline(text)}</p>` : "") +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;"><tr><td style="position:relative;">` +
+    `<a href="${href}" style="display:block;text-decoration:none;"><img src="${esc(v.thumbnail)}" alt="Play the welcome video" width="544" style="display:block;width:100%;max-width:544px;height:auto;border-radius:10px;border:0;" /></a>` +
+    `</td></tr><tr><td style="padding:8px 0 0;"><a href="${href}" style="display:inline-block;background:#007A51;color:#ffffff;font-weight:600;font-size:14px;text-decoration:none;padding:10px 18px;border-radius:8px;">&#9654;&nbsp; Play the video</a></td></tr></table>`
+  );
 }
 
 /** The full HTML email. `body` is the message without any footer. */

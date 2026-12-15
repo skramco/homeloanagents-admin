@@ -21,9 +21,11 @@ import { loadBotSettings, loadManyLoanStates, loadSettings } from "./tasks/store
 import { agentMessages, borrowerAsks } from "./tasks/runner";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./tasks/map";
 import { conditionDetail, conditionSummary, isBorrowerCondition, isClosed } from "./conditions";
+import { detailsDraft, isNewApplication, summaryDraft, welcomeDraft } from "./welcome";
+import { detailsLink, loadWelcome, missingFields, type WelcomeState } from "./welcome-state";
 
-export type TaskType = "Daily update" | "Condition request" | "Support reply" | "Agent follow-up";
-export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Support reply", "Agent follow-up"];
+export type TaskType = "Daily update" | "Condition request" | "Support reply" | "Agent follow-up" | "Welcome" | "Details request" | "Pricing summary";
+export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Support reply", "Agent follow-up", "Welcome", "Details request", "Pricing summary"];
 
 /** The borrower message a support reply answers. */
 export type Inbound = {
@@ -45,6 +47,8 @@ export type Draft = {
   channel: "Email" | "Text";
   reviewer: Role;
   to: string | null;
+  /** Copied on the email (the LO on the pricing summary). */
+  cc?: string | null;
   subject: string;
   body: string;
   /** Compliance monitor result for the draft as written. */
@@ -124,7 +128,7 @@ export function openConditions(list: unknown): Json[] {
 /** Borrower asks from the loan's task checklist, at most 3, hard gates and late ones first. */
 export type TaskAsk = { id: string; text: string };
 
-function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAsk[] = []): Draft[] {
+function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAsk[] = [], welcome?: { env: VestaEnv; state: WelcomeState | undefined }): Draft[] {
   const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
   const first = str(borrower?.firstName) ?? loan.name.split(" ")[0] ?? "there";
   const email = str(borrower?.emailAddress);
@@ -174,6 +178,14 @@ function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAs
     taskIds: asks.map((a) => a.id),
     ...(noEmail ?? monitor(body)),
   });
+  // A new application also gets the welcome sequence's emails (lib/welcome.ts), each once per loan.
+  if (isNewApplication(loan, vLoan)) {
+    const state = welcome?.state;
+    drafts.unshift(welcomeDraft(loan, vLoan, owner));
+    const missing = missingFields(vLoan, state?.answers);
+    if (missing.length && !state?.answeredAt && welcome) drafts.unshift(detailsDraft(loan, vLoan, missing, detailsLink(welcome.env, vestaId), owner));
+    if (state?.applied?.ok) drafts.unshift(summaryDraft(loan, vLoan, state.applied));
+  }
   return drafts;
 }
 
@@ -267,9 +279,18 @@ export async function writeDraft(d: Draft): Promise<Draft> {
 }
 
 /** Template drafts for these loan records (no Grok), for the background drafter. */
-export async function draftsForContexts(contexts: LoanContext[]): Promise<Draft[]> {
-  const work = await botWork(contexts).catch(() => ({ asks: new Map<string, TaskAsk[]>(), agents: [] as Draft[] }));
-  return [...contexts.flatMap((c) => draftsForLoan(c.loan, c.vLoan, c.conditions, work.asks.get(c.loan.id))), ...work.agents];
+export async function draftsForContexts(contexts: LoanContext[], env?: VestaEnv): Promise<Draft[]> {
+  const e = env ?? (await currentVestaEnv());
+  const [work, welcome] = await Promise.all([
+    botWork(contexts).catch(() => ({ asks: new Map<string, TaskAsk[]>(), agents: [] as Draft[] })),
+    loadWelcome(e, contexts.filter((c) => isNewApplication(c.loan, c.vLoan)).map((c) => c.loan.id.replace(/^v-/, ""))).catch(() => new Map<string, WelcomeState>()),
+  ]);
+  return [
+    ...contexts.flatMap((c) =>
+      draftsForLoan(c.loan, c.vLoan, c.conditions, work.asks.get(c.loan.id), { env: e, state: welcome.get(c.loan.id.replace(/^v-/, "").toLowerCase()) }),
+    ),
+    ...work.agents,
+  ];
 }
 
 /**
@@ -287,7 +308,7 @@ export const buildDrafts = cache(async (loans: Loan[]): Promise<DraftResult> => 
     return { drafts, checked: stored.loans.size, skipped: missing, errors: missing ? [`${missing} active loan${missing === 1 ? " hasn't" : "s haven't"} been drafted yet today; the drafter runs every 10 minutes`] : [] };
   }
   const { contexts, checked, skipped, errors } = await loadLoanContexts(loans);
-  const drafts = await polishDrafts(await draftsForContexts(contexts));
+  const drafts = await polishDrafts(await draftsForContexts(contexts, env));
   return { drafts, checked, skipped, errors };
 });
 

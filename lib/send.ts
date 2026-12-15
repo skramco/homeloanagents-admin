@@ -15,6 +15,8 @@ export type Outgoing = {
   id: string;
   channel: "email" | "sms";
   to: string;
+  /** Copied on an email (one address). Must pass SEND_ONLY_TO too. */
+  cc?: string | null;
   subject: string | null;
   body: string;
   inReplyTo?: string | null;
@@ -30,7 +32,7 @@ export function hasFooter(text: string): boolean {
   return /\bNMLS\b/i.test(text) && /Equal Housing/i.test(text);
 }
 
-export function sendBlocker(channel: "email" | "sms", to: string | null, body = ""): string | null {
+export function sendBlocker(channel: "email" | "sms", to: string | null, body = "", cc?: string | null): string | null {
   if (!sendingEnabled()) return "Sending is switched off (SENDING_ENABLED).";
   if (!to) return "There's no address to send to.";
   if (channel === "email") {
@@ -44,6 +46,7 @@ export function sendBlocker(channel: "email" | "sms", to: string | null, body = 
     const key = channel === "email" ? emailKey(to) : phoneKey(to);
     const allowed = only.map((o) => (channel === "email" ? emailKey(o) : phoneKey(o)));
     if (!key || !allowed.includes(key)) return `Not sent: ${to} isn't on the SEND_ONLY_TO test list.`;
+    if (cc && channel === "email" && !allowed.includes(emailKey(cc) ?? "")) return `Not sent: the copy to ${cc} isn't on the SEND_ONLY_TO test list.`;
   }
   return null;
 }
@@ -81,6 +84,7 @@ async function sendEmail(m: Outgoing): Promise<SendOutcome> {
     body: JSON.stringify({
       from: process.env.RESEND_FROM,
       to: [m.to],
+      ...(m.cc ? { cc: [m.cc] } : {}),
       reply_to: process.env.RESEND_REPLY_TO || supportMailbox(),
       subject: m.subject || "A note from HomeLoanAgents",
       text: finalText("email", m.body),

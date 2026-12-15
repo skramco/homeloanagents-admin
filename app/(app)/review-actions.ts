@@ -53,7 +53,8 @@ export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBo
     reviewed_by: reviewer,
     reject_reason: outcome === "rejected" ? reason?.trim() || null : null,
     send_status: outcome === "rejected" ? "not_sending" : "held",
-    in_reply_to: draft.inbound ?? null,
+    // The copy address rides with the reply details, so a retried send keeps it.
+    in_reply_to: draft.inbound || draft.cc ? { ...(draft.inbound ?? {}), ...(draft.cc ? { cc: draft.cc } : {}) } : null,
   };
   const db = getSupabaseAdmin();
   const { error } = await db.from("outbound_messages").insert(row);
@@ -73,14 +74,14 @@ export async function submitReview(draft: Draft, outcome: ReviewOutcome, finalBo
   if (outcome === "rejected") return { ok: true, saved: true };
 
   // Send. Only a saved approval is ever sent, and only once: the row is claimed first.
-  const blocker = sendBlocker(row.channel as "email" | "sms", draft.to, text);
+  const blocker = sendBlocker(row.channel as "email" | "sms", draft.to, text, draft.cc);
   if (blocker) {
     await db.from("outbound_messages").update({ send_error: blocker, updated_at: new Date().toISOString() }).eq("id", draft.id);
     return { ok: true, saved: true, sent: false, note: `Saved, not sent. ${blocker}` };
   }
   const claim = await db.from("outbound_messages").update({ send_status: "sending", updated_at: new Date().toISOString() }).eq("id", draft.id).eq("send_status", "held").select("id");
   if (claim.error || !claim.data?.length) return { ok: true, saved: true, sent: false, note: "Saved. It's already being sent." };
-  const out = await deliver({ id: draft.id, channel: row.channel as "email" | "sms", to: draft.to!, subject: row.subject, body: text, inReplyTo: draft.inbound?.messageId ?? null });
+  const out = await deliver({ id: draft.id, channel: row.channel as "email" | "sms", to: draft.to!, subject: row.subject, body: text, cc: draft.cc ?? null, inReplyTo: draft.inbound?.messageId ?? null });
   const now = new Date().toISOString();
   if (!out.ok) {
     await db.from("outbound_messages").update({ send_status: "failed", send_error: out.error, updated_at: now }).eq("id", draft.id);
@@ -104,14 +105,14 @@ export async function retrySend(id: string): Promise<ReviewResult> {
     .eq("id", id)
     .maybeSingle();
   if (error || !data) return { ok: false, error: error?.message ?? "Not found." };
-  const row = data as { id: string; outcome: string; channel: "email" | "sms"; to_address: string | null; subject: string | null; final_body: string | null; monitor: string; send_status: string; in_reply_to: { messageId?: string } | null };
+  const row = data as { id: string; outcome: string; channel: "email" | "sms"; to_address: string | null; subject: string | null; final_body: string | null; monitor: string; send_status: string; in_reply_to: { messageId?: string; cc?: string } | null };
   if (row.outcome === "rejected" || !row.final_body) return { ok: false, error: "This draft was rejected." };
   if (row.send_status === "sent") return { ok: false, error: "Already sent." };
   if (row.send_status === "not_sending") return { ok: false, error: "This draft was rejected." };
   if ((row.monitor === "flagged" || monitor(`${row.subject ?? ""}\n${row.final_body}`).monitor === "flagged") && session.name !== "Mark") {
     return { ok: false, error: "This mentions pricing or a payment, so only Mark can send it." };
   }
-  const blocker = sendBlocker(row.channel, row.to_address, row.final_body);
+  const blocker = sendBlocker(row.channel, row.to_address, row.final_body, row.in_reply_to?.cc);
   const now = () => new Date().toISOString();
   if (blocker) {
     await db.from("outbound_messages").update({ send_error: blocker, updated_at: now() }).eq("id", id);
@@ -124,7 +125,7 @@ export async function retrySend(id: string): Promise<ReviewResult> {
     claim = await db.from("outbound_messages").update({ send_status: "sending", updated_at: now() }).eq("id", id).eq("send_status", "sending").lt("updated_at", stale).select("id");
   }
   if (claim.error || !claim.data?.length) return { ok: false, error: "It's already being sent." };
-  const out = await deliver({ id, channel: row.channel, to: row.to_address!, subject: row.subject, body: row.final_body, inReplyTo: row.in_reply_to?.messageId ?? null });
+  const out = await deliver({ id, channel: row.channel, to: row.to_address!, subject: row.subject, body: row.final_body, cc: row.in_reply_to?.cc ?? null, inReplyTo: row.in_reply_to?.messageId ?? null });
   if (!out.ok) {
     await db.from("outbound_messages").update({ send_status: "failed", send_error: out.error, updated_at: now() }).eq("id", id);
     return { ok: true, saved: true, sent: false, note: `Sending failed: ${out.error}` };

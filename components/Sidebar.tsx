@@ -14,6 +14,7 @@ export function Sidebar({ loanCount, leadCount }: { loanCount: number; leadCount
     { href: "/loans", label: "Pipeline", count: String(loanCount), hot: false },
     { href: "/leads", label: "Leads", count: leadCount ? String(leadCount) : "", hot: false, sub: true },
     { href: "/decisions", label: "Decisions", count: "", hot: false },
+    { href: "/welcome", label: "New applications", count: "", hot: false },
     { href: "/tasks", label: "Tasks", count: "", hot: false },
     { href: "/inbox", label: "Inbox", count: "", hot: false },
     { href: "/bots", label: "Bots", count: "", hot: false },
