@@ -90,7 +90,7 @@ export async function POST(req: Request) {
       has_email_on_file: Boolean(hint),
       lookup_token: verifiedToken(secret, voiceEnv(), m.candidate.vestaId),
       say: hint
-        ? `Thanks${m.candidate.firstName ? `, ${m.candidate.firstName}` : ""}. I found your loan. I can email you a status update now at the email we have on file, ${hint.replace("•••", " dot dot dot ")}. Would you like me to send it?`
+        ? `Thanks${m.candidate.firstName ? `, ${m.candidate.firstName}` : ""}. I found your loan. I can have our team email you a status update at the email we have on file, ${hint.replace("•••", " dot dot dot ")}. Would you like that?`
         : `Thanks${m.candidate.firstName ? `, ${m.candidate.firstName}` : ""}. I found your loan, but there's no email on file for it, so a team member will follow up with you.`,
     });
   }

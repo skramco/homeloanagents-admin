@@ -34,6 +34,6 @@ export async function POST(req: Request) {
   console.info("voice status-email queued", { call_id: a.call_id ?? null, vesta_id: t.vestaId });
   return NextResponse.json({
     queued: true,
-    say: `Done. Our team will email your status update to the email on file shortly. Anytime you want an update, you can also email ${SUPPORT} and we'll reply with where your loan is.`,
+    say: `Got it. I've asked our team to email your status update to the email on file. They'll review your loan and send it shortly. Anytime you want an update, you can also email ${SUPPORT} and we'll reply with where your loan is.`,
   });
 }
