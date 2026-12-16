@@ -11,7 +11,7 @@ import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import { getJson } from "@/lib/vesta/loan";
 import { vestaAsPerson } from "@/lib/vesta/person-write";
-import { ausJobText, AUS_ENGINES, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
+import { AUS_ENGINES, creditPullBody, jobText, type JobKind, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
 import { stageMoveBot, stageRole } from "@/lib/tasks/stage-move";
 import { recordTask } from "@/lib/tasks/store";
 
@@ -182,16 +182,45 @@ export async function runAus(loanRef: string, engine: string): Promise<AusResult
   return jobId ? { ok: true, note: `${e.label} submitted.`, jobId } : { ok: false, error: "Vesta took the request but returned no job to follow. Check AUS in Vesta." };
 }
 
-/** Where an AUS job stands. */
-export async function checkAus(loanRef: string, jobId: string): Promise<{ done: boolean; ok: boolean; text: string }> {
+export type JobStart = AusResult;
+
+/** Pulls tri-merge credit for every borrower through Factual Data. The click confirms the borrower authorized it. */
+export async function pullCredit(loanRef: string, pullType: "Hard" | "Soft", consent: "Verbal" | "Written" | "Electronic"): Promise<JobStart> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (pullType !== "Hard" && pullType !== "Soft") return { ok: false, error: "Pick a hard or soft pull." };
+  if (!["Verbal", "Written", "Electronic"].includes(consent)) return { ok: false, error: "Say how the borrower authorized the pull." };
+  if (!s.work.borrowerIds.length) return { ok: false, error: "The loan has no borrower in Vesta yet." };
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "SU-06", method: "POST", path: `/loans/${encodeURIComponent(s.vestaId)}/credit`, body: creditPullBody(s.work.borrowerIds, pullType, consent), what: `pull ${pullType.toLowerCase()} credit` });
+  if (!r.ok) return { ok: false, error: r.error };
+  const jobId = typeof r.data === "string" ? r.data : "";
+  return jobId ? { ok: true, note: `${pullType} credit requested from Factual Data.`, jobId } : { ok: false, error: "Vesta took the request but returned no job to follow. Check credit in Vesta." };
+}
+
+/** Where an AUS run or credit pull stands. A finished credit pull marks SU-06 done. */
+export async function checkJob(loanRef: string, kind: JobKind, jobId: string): Promise<{ done: boolean; ok: boolean; text: string }> {
   const vestaId = vestaIdOf(loanRef);
-  if (!(await who()) || !vestaId || !/^[0-9a-f-]{36}$/i.test(jobId)) return { done: true, ok: false, text: "Your session ended. Sign in again." };
+  const person = await who();
+  if (!person || !vestaId || !/^[0-9a-f-]{36}$/i.test(jobId) || (kind !== "aus" && kind !== "credit")) return { done: true, ok: false, text: "Your session ended. Sign in again." };
   const env = await currentVestaEnv();
   try {
-    const out = ausJobText(await getJson(`/loans/${encodeURIComponent(vestaId)}/aus/${encodeURIComponent(jobId)}`, env));
+    const out = jobText(kind, await getJson(`/loans/${encodeURIComponent(vestaId)}/${kind}/${encodeURIComponent(jobId)}`, env));
+    if (out.done && out.ok && kind === "credit") {
+      await recordTask(
+        loanRef,
+        "SU-06",
+        { manual_status: "done", completed_at: new Date().toISOString(), completed_by: person, completed_by_kind: "person", completed_via: "vesta_api", acting_vesta_user: null, evidence_ref: `Tri-merge credit pulled through Factual Data (job ${jobId.slice(0, 8)})`, reopened_reason: null },
+        { kind: "status", actor: person, detail: { to: "done", done_by: "person", via: "vesta_api", from: "work tab", job: jobId } },
+      );
+    }
     if (out.done) revalidatePath(`/loans/${loanRef}`);
     return out;
   } catch (e) {
-    return { done: true, ok: false, text: `Couldn't read the AUS job: ${e instanceof Error ? e.message : String(e)}` };
+    return { done: true, ok: false, text: `Couldn't read the job: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/** Where an AUS job stands. */
+export async function checkAus(loanRef: string, jobId: string): Promise<{ done: boolean; ok: boolean; text: string }> {
+  return checkJob(loanRef, "aus", jobId);
 }

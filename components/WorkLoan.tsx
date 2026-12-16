@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type WorkData } from "@/lib/vesta/work";
-import { addIncome, checkAus, loadStageAssignees, moveStageNow, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
+import { addIncome, checkJob, loadStageAssignees, pullCredit, moveStageNow, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
 
@@ -200,30 +200,37 @@ function Actions({ d }: { d: WorkData }) {
   const router = useRouter();
   const [aus, setAus] = useState<{ ok: boolean; text: string } | null>(null);
   const [ausBusy, setAusBusy] = useState(false);
-  const submitAus = async () => {
+  const [credit, setCredit] = useState<{ ok: boolean; text: string } | null>(null);
+  const [creditBusy, setCreditBusy] = useState(false);
+  const [pullType, setPullType] = useState<"Hard" | "Soft">("Hard");
+  const [consent, setConsent] = useState<"Verbal" | "Written" | "Electronic">("Electronic");
+  /** Starts a Vesta job and follows it every 3 seconds for up to 2 minutes. */
+  const follow = async (kind: "aus" | "credit", start: () => ReturnType<typeof runAus>, set: (m: { ok: boolean; text: string }) => void, busy: (b: boolean) => void) => {
     setSure(null);
-    setAusBusy(true);
-    setAus({ ok: true, text: "Submitting…" });
-    const r = await runAus(loanRef, engine);
+    busy(true);
+    set({ ok: true, text: "Sending to Vesta…" });
+    const r = await start();
     if (!r.ok) {
-      setAus({ ok: false, text: r.error });
-      setAusBusy(false);
+      set({ ok: false, text: r.error });
+      busy(false);
       return;
     }
-    setAus({ ok: true, text: `${r.note} Waiting for the result…` });
+    set({ ok: true, text: `${r.note} Waiting for the result…` });
     for (let i = 0; i < 40; i++) {
       await new Promise((res) => setTimeout(res, 3000));
-      const c = await checkAus(loanRef, r.jobId);
+      const c = await checkJob(loanRef, kind, r.jobId);
       if (c.done) {
-        setAus({ ok: c.ok, text: c.text });
-        setAusBusy(false);
+        set({ ok: c.ok, text: c.text });
+        busy(false);
         router.refresh();
         return;
       }
     }
-    setAus({ ok: true, text: "AUS is still running after two minutes. Check the result in Vesta." });
-    setAusBusy(false);
+    set({ ok: true, text: "Still running after two minutes. Check the result in Vesta." });
+    busy(false);
   };
+  const submitAus = () => follow("aus", () => runAus(loanRef, engine), setAus, setAusBusy);
+  const submitCredit = () => follow("credit", () => pullCredit(loanRef, pullType, consent), setCredit, setCreditBusy);
   return (
     <section className="card" style={{ gap: 12 }}>
       <h2>Actions</h2>
@@ -240,6 +247,26 @@ function Actions({ d }: { d: WorkData }) {
         )}
       </div>
       <div className="btn-row" style={{ alignItems: "center" }}>
+        <strong style={{ minWidth: 150 }}>Pull credit</strong>
+        <select className="input" style={{ flex: "0 1 140px" }} value={pullType} onChange={(e) => { setPullType(e.target.value as typeof pullType); setSure(null); }} aria-label="Pull type">
+          <option value="Hard">Hard pull</option>
+          <option value="Soft">Soft pull</option>
+        </select>
+        <select className="input" style={{ flex: "0 1 210px" }} value={consent} onChange={(e) => { setConsent(e.target.value as typeof consent); setSure(null); }} aria-label="How the borrower authorized it">
+          <option value="Electronic">Authorized electronically</option>
+          <option value="Written">Authorized in writing</option>
+          <option value="Verbal">Authorized verbally</option>
+        </select>
+        {sure === "credit" ? (
+          <>
+            <button type="button" className="btn primary" disabled={creditBusy} onClick={() => submitCredit()}>Yes, the borrower authorized it: pull {pullType.toLowerCase()} credit</button>
+            <button type="button" className="btn" onClick={() => setSure(null)}>Cancel</button>
+          </>
+        ) : <button type="button" className="btn" disabled={pending || creditBusy} onClick={() => setSure("credit")}>Pull tri-merge (SU-06)</button>}
+      </div>
+      {credit ? <Msg m={credit} /> : null}
+      <span className="small muted">Through Factual Data, all three bureaus, every borrower on the loan. A hard pull shows on the borrower&apos;s credit report.</span>
+      <div className="btn-row" style={{ alignItems: "center" }}>
         <strong style={{ minWidth: 150 }}>Run AUS</strong>
         <select className="input" style={{ flex: "0 1 180px" }} value={engine} onChange={(e) => { setEngine(e.target.value); setSure(null); }} aria-label="AUS engine">
           {AUS_ENGINES.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
@@ -253,7 +280,7 @@ function Actions({ d }: { d: WorkData }) {
       </div>
       {aus ? <Msg m={aus} /> : null}
       <span className="small muted">AUS needs credit pulled first, plus the borrower&apos;s date of birth and whether they&apos;ll live in the home.</span>
-      <span className="small muted">Coming next: pull credit, send disclosures and order the appraisal. Each needs UFF&apos;s vendor settings in Vesta first.</span>
+      <span className="small muted">Coming next: send disclosures and order the appraisal. Each needs UFF&apos;s vendor settings in Vesta first.</span>
       <Msg m={msg} />
     </section>
   );
