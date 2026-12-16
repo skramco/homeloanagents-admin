@@ -10,6 +10,8 @@ import { revalidatePath } from "next/cache";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import { vestaAsPerson } from "@/lib/vesta/person-write";
+import { getJson } from "@/lib/vesta/loan";
+import { draftNote, type NoteFacts } from "@/lib/note-draft";
 import { autoBlocker, botDoTask, setAuto } from "@/lib/tasks/auto";
 import { applyOverrides, emptyFacts } from "@/lib/tasks/facts";
 import { buildChecklist, completionBlocker, signoffRoles } from "@/lib/tasks/engine";
@@ -141,4 +143,145 @@ export async function skipWithNoteAction(loanRef: string, templateId: string, wh
   );
   revalidatePath(`/loans/${loanRef}`);
   return err ? { ok: false, error: `The note is on the Vesta loan, but the task couldn't be closed here: ${err}` } : { ok: true, note: "Noted in Vesta. The task is marked not needed." };
+}
+
+// ---------- Companies on the loan (title, escrow, closing agent, insurance) ----------
+
+export type ContactOption = { id: string; company: string; person: string; type: string; place: string };
+export type ContactList = { ok: true; options: ContactOption[]; onLoan: { company: string; person: string; type: string }[] } | { ok: false; error: string };
+
+type Rec = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const fullName = (c: Rec) => str(c.fullName) || [str(c.firstName), str(c.lastName)].filter(Boolean).join(" ");
+
+/** The companies in Vesta's contact list that fit a task, plus who is already on the loan for it. */
+export async function listContactsAction(loanRef: string, templateId: string): Promise<ContactList> {
+  if (!(await who())) return { ok: false, error: "Your session ended. Sign in again." };
+  const spec = TASK_ACTIONS[templateId]?.contact;
+  const vestaId = vestaRef(loanRef);
+  if (!spec || !vestaId) return { ok: false, error: "This task doesn't add a company to the loan." };
+  const env = await currentVestaEnv();
+  try {
+    const [all, mine] = await Promise.all([getJson("/admin-config/file-contacts", env), getJson(`/loans/${encodeURIComponent(vestaId)}/file-contacts`, env)]);
+    const options = (Array.isArray(all) ? (all as Rec[]) : [])
+      .filter((c) => spec.from.includes(str(c.fileContactType)) && str(c.status) !== "Rejected" && str(c.id))
+      .map((c) => {
+        const a = (c.address ?? {}) as Rec;
+        return { id: str(c.id), company: str(c.companyName) || fullName(c), person: fullName(c), type: str(c.fileContactType), place: [str(a.city), str(a.stateCode)].filter(Boolean).join(", ") };
+      })
+      .sort((x, y) => x.company.localeCompare(y.company) || x.person.localeCompare(y.person));
+    const onLoan = (Array.isArray(mine) ? (mine as Rec[]) : [])
+      .filter((c) => str(c.fileContactType) === spec.type)
+      .map((c) => ({ company: str(c.companyName), person: fullName(c), type: str(c.fileContactType) }));
+    return { ok: true, options, onLoan };
+  } catch (e) {
+    return { ok: false, error: `Couldn't read Vesta's contact list: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** Adds a company from Vesta's contact list to the loan as the task's contact type (primary). */
+export async function addContactAction(loanRef: string, templateId: string, globalId: string): Promise<DoResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const spec = TASK_ACTIONS[templateId]?.contact;
+  const vestaId = vestaRef(loanRef);
+  if (!spec || !vestaId) return { ok: false, error: "This task doesn't add a company to the loan." };
+  if (!GUID.test(globalId)) return { ok: false, error: "Pick a company first." };
+  const env = await currentVestaEnv();
+  const r = await vestaAsPerson({
+    person: me,
+    env,
+    loanRef,
+    templateId,
+    method: "POST",
+    path: `/loans/${encodeURIComponent(vestaId)}/file-contacts/from-global`,
+    body: { globalFileContactId: globalId, type: spec.type, isPrimary: true },
+    what: `add the ${spec.label} to the loan`,
+  });
+  revalidatePath(`/loans/${loanRef}`);
+  if (!r.ok) return { ok: false, error: r.status === 409 ? `That company is already on the loan as the ${spec.label}.` : r.error };
+  return { ok: true, note: `Added to the Vesta loan as the ${spec.label}. When the order is placed, click Done and say what you ordered.` };
+}
+
+// ---------- Disclosures through DocMagic ----------
+
+export type DisclosureStart = { ok: true; note: string; jobId: string } | { ok: false; error: string };
+const PROVIDER = "DocMagic";
+
+function disclosurePackage(templateId: string, packageType: string): string | null {
+  const a = TASK_ACTIONS[templateId];
+  return a?.kind === "disclosure" && a.packages?.includes(packageType) ? packageType : null;
+}
+
+/** Builds the package in DocMagic for a person to check. Nothing goes to the borrower. */
+export async function previewDisclosureAction(loanRef: string, templateId: string, packageType: string): Promise<DisclosureStart> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const vestaId = vestaRef(loanRef);
+  const pkg = disclosurePackage(templateId, packageType);
+  if (!vestaId || !pkg) return { ok: false, error: "Pick a disclosure package." };
+  const r = await vestaAsPerson({ person: me, env: await currentVestaEnv(), loanRef, templateId, method: "POST", path: `/loans/${encodeURIComponent(vestaId)}/disclosures/preview`, body: { packageType: pkg, provider: PROVIDER, bundlingOption: "Merged" }, what: `preview ${pkg} disclosures` });
+  if (!r.ok) return { ok: false, error: r.error };
+  const jobId = typeof r.data === "string" ? r.data : "";
+  return jobId ? { ok: true, note: `DocMagic is building the ${pkg} package.`, jobId } : { ok: false, error: "Vesta took the request but returned no job to follow." };
+}
+
+/** Sends the package to the borrower through DocMagic. Reaches the borrower, so only on a person's click. */
+export async function sendDisclosureAction(loanRef: string, templateId: string, packageType: string, previewJobId: string | null): Promise<DisclosureStart> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const vestaId = vestaRef(loanRef);
+  const pkg = disclosurePackage(templateId, packageType);
+  if (!vestaId || !pkg) return { ok: false, error: "Pick a disclosure package." };
+  const body: Record<string, string> = { packageType: pkg, provider: PROVIDER };
+  if (previewJobId && GUID.test(previewJobId)) body.previewRequestId = previewJobId;
+  const r = await vestaAsPerson({ person: me, env: await currentVestaEnv(), loanRef, templateId, method: "POST", path: `/loans/${encodeURIComponent(vestaId)}/disclosures/send`, body, what: `send ${pkg} disclosures to the borrower` });
+  if (!r.ok) return { ok: false, error: r.error };
+  const jobId = typeof r.data === "string" ? r.data : "";
+  return jobId ? { ok: true, note: `Sending the ${pkg} package through DocMagic.`, jobId } : { ok: false, error: "Vesta took the request but returned no job to follow. Check Disclosures in Vesta." };
+}
+
+// ---------- "Write it": a bot drafts the Vesta note ----------
+
+export type DraftResult = { ok: true; text: string; by: "grok" | "template"; why?: string } | { ok: false; error: string };
+
+/** Loan basics and the companies on the loan, for the note drafter. */
+async function noteBasics(vestaId: string): Promise<Partial<NoteFacts>> {
+  const env = await currentVestaEnv();
+  const [loan, contacts] = await Promise.all([
+    getJson(`/loans/${encodeURIComponent(vestaId)}`, env).catch(() => null) as Promise<Rec | null>,
+    getJson(`/loans/${encodeURIComponent(vestaId)}/file-contacts`, env).catch(() => []) as Promise<unknown>,
+  ]);
+  const b = (Array.isArray(loan?.borrowers) ? (loan!.borrowers as Rec[]) : [])[0];
+  const addr = ((loan?.subjectProperty as Rec | undefined)?.address ?? {}) as Rec;
+  return {
+    loanNumber: str(loan?.loanNumber) || null,
+    borrower: b ? fullName(b) : null,
+    property: [str(addr.line), str(addr.city), str(addr.stateCode)].filter(Boolean).join(", ") || null,
+    purpose: str(loan?.loanPurpose) || null,
+    stage: str(loan?.currentLoanStage) || null,
+    contacts: (Array.isArray(contacts) ? (contacts as Rec[]) : []).slice(0, 12).map((c) => `${str(c.fileContactType).replace(/([a-z])([A-Z])/g, "$1 $2")}: ${str(c.companyName) || fullName(c)}${str(c.companyName) && fullName(c) ? ` (${fullName(c)})` : ""}`),
+  };
+}
+
+/**
+ * Drafts the note for a task (templateId) or a condition (conditionName and its instructions).
+ * Only on a person's click; the draft comes back to the box for them to edit before saving.
+ */
+export async function draftNoteAction(loanRef: string, about: { templateId?: string; conditionName?: string; instructions?: string; docs?: string[] }, hint: string): Promise<DraftResult> {
+  if (!(await who())) return { ok: false, error: "Your session ended. Sign in again." };
+  const vestaId = vestaRef(loanRef);
+  if (!vestaId) return { ok: false, error: "This isn't a Vesta loan." };
+  const t = about.templateId ? TEMPLATE_BY_ID.get(about.templateId) : null;
+  const subject = t?.task ?? about.conditionName?.slice(0, 200) ?? "";
+  if (!subject) return { ok: false, error: "Nothing to write about." };
+  const facts: NoteFacts = {
+    ...(await noteBasics(vestaId)),
+    subject,
+    doneMeans: t?.output ?? about.instructions?.slice(0, 600) ?? null,
+    hint: hint.slice(0, 1500),
+    extra: about.docs?.length ? [`Documents: ${about.docs.slice(0, 8).join(", ")}`] : [],
+  };
+  const d = await draftNote(facts);
+  return { ok: true, text: d.text, by: d.by, why: d.why };
 }

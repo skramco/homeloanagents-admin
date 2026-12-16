@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type WorkData } from "@/lib/vesta/work";
+import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type JobKind, type WorkData } from "@/lib/vesta/work";
+import { addContactAction, listContactsAction, previewDisclosureAction, sendDisclosureAction, type ContactList } from "@/app/(app)/do-actions";
 import { addIncome, checkJob, loadStageAssignees, pullCredit, moveStageNow, type JobStart, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
@@ -179,12 +180,14 @@ export function Income({ d }: { d: WorkData }) {
 type Line = { ok: boolean; text: string };
 
 /** Starts a Vesta job and follows it every 3 seconds for up to 2 minutes. */
-function useJob(loanRef: string, kind: "aus" | "credit") {
+function useJob(loanRef: string, kind: JobKind) {
   const router = useRouter();
   const [msg, setMsg] = useState<Line | null>(null);
   const [busy, setBusy] = useState(false);
+  const [finished, setFinished] = useState<{ ok: boolean; jobId: string } | null>(null);
   const go = async (start: () => Promise<JobStart>) => {
     setBusy(true);
+    setFinished(null);
     setMsg({ ok: true, text: "Sending to Vesta…" });
     const r = await start();
     if (!r.ok) {
@@ -198,6 +201,7 @@ function useJob(loanRef: string, kind: "aus" | "credit") {
       const c = await checkJob(loanRef, kind, r.jobId);
       if (c.done) {
         setMsg({ ok: c.ok, text: c.text });
+        setFinished({ ok: c.ok, jobId: r.jobId });
         setBusy(false);
         router.refresh();
         return;
@@ -206,7 +210,7 @@ function useJob(loanRef: string, kind: "aus" | "credit") {
     setMsg({ ok: true, text: "Still running after two minutes. Check the result in Vesta." });
     setBusy(false);
   };
-  return { msg, busy, go };
+  return { msg, busy, go, finished };
 }
 
 export function EconsentBox({ d }: { d: WorkData }) {
@@ -277,6 +281,73 @@ export function AusBox({ d, autoStart }: { d: WorkData; autoStart?: number }) {
       </div>
       <Msg m={job.msg} />
       <span className="small muted">AUS needs credit pulled first, plus the borrower&apos;s date of birth and whether they&apos;ll live in the home.</span>
+    </div>
+  );
+}
+
+/** Title, escrow, closing agent or insurance: pick the company from Vesta's contact list and add it to the loan. */
+export function ContactBox({ loanRef, templateId, label }: { loanRef: string; templateId: string; label: string }) {
+  const { pending, msg, run } = useAct();
+  const [list, setList] = useState<ContactList | null>(null);
+  const [q, setQ] = useState("");
+  const [pick, setPick] = useState("");
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let live = true;
+    listContactsAction(loanRef, templateId).then((r) => live && setList(r));
+    return () => {
+      live = false;
+    };
+  }, [loanRef, templateId, reload]);
+  if (!list) return <span className="small muted">Loading Vesta&apos;s contact list…</span>;
+  if (!list.ok) return <span className="small" style={{ color: "#A3261B" }}>{list.error}</span>;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = list.options.filter((o) => words.every((w) => `${o.company} ${o.person} ${o.place}`.toLowerCase().includes(w))).slice(0, 200);
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="small">
+        <span className="muted">On the loan now:</span>{" "}
+        {list.onLoan.length ? list.onLoan.map((c) => [c.company, c.person].filter(Boolean).join(", ")).join("; ") : `no ${label} yet`}
+      </span>
+      <div className="btn-row" style={{ alignItems: "center" }}>
+        <input className="input" style={{ flex: "0 1 220px" }} placeholder="Search company, person or city" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the contact list" />
+        <select className="input" style={{ flex: "1 1 320px" }} value={pick} onChange={(e) => setPick(e.target.value)} aria-label={`Pick the ${label}`}>
+          <option value="">{shown.length ? `Pick the ${label} (${shown.length}${shown.length === 200 ? "+" : ""})` : "No match in Vesta's contact list"}</option>
+          {shown.map((o) => <option key={o.id} value={o.id}>{o.company}{o.person && o.person !== o.company ? ` · ${o.person}` : ""}{o.place ? ` · ${o.place}` : ""}</option>)}
+        </select>
+        <button type="button" className="btn primary" disabled={pending || !pick} onClick={() => run(() => addContactAction(loanRef, templateId, pick), () => { setPick(""); setReload((n) => n + 1); })}>Add to the Vesta loan</button>
+      </div>
+      <Msg m={msg} />
+      <span className="small muted">Companies come from Vesta&apos;s contact list (Admin, File contacts). A new company has to be added there first.</span>
+    </div>
+  );
+}
+
+/** Loan Estimate: DocMagic builds the package, a person checks it, then sends it to the borrower. */
+export function DisclosureBox({ loanRef, templateId, packages }: { loanRef: string; templateId: string; packages: string[] }) {
+  const preview = useJob(loanRef, "disclosure-preview");
+  const send = useJob(loanRef, "disclosure-send");
+  const [pkg, setPkg] = useState(packages[0] ?? "");
+  const [sure, setSure] = useState(false);
+  const ready = preview.finished?.ok ? preview.finished.jobId : null;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="btn-row" style={{ alignItems: "center" }}>
+        <select className="input" style={{ flex: "0 1 200px" }} value={pkg} onChange={(e) => { setPkg(e.target.value); setSure(false); }} aria-label="Disclosure package">
+          {packages.map((p) => <option key={p} value={p}>{p === "Predisclosure" ? "Initial disclosures (LE package)" : p === "LoanEstimate" ? "Loan Estimate only" : p}</option>)}
+        </select>
+        <button type="button" className="btn" disabled={preview.busy || send.busy} onClick={() => { setSure(false); preview.go(() => previewDisclosureAction(loanRef, templateId, pkg)); }}>1. Preview</button>
+        {ready ? <a className="btn" href={`/api/disclosure-preview?loan=${encodeURIComponent(loanRef)}&job=${encodeURIComponent(ready)}`} target="_blank" rel="noreferrer">Open the preview</a> : null}
+        {sure ? (
+          <>
+            <button type="button" className="btn primary" disabled={send.busy} onClick={() => { setSure(false); send.go(() => sendDisclosureAction(loanRef, templateId, pkg, ready)); }}>Yes, send it to the borrower now</button>
+            <button type="button" className="btn" onClick={() => setSure(false)}>Cancel</button>
+          </>
+        ) : <button type="button" className="btn primary" disabled={send.busy || preview.busy} onClick={() => setSure(true)}>2. Send to borrower</button>}
+      </div>
+      <Msg m={preview.msg} />
+      <Msg m={send.msg} />
+      <span className="small muted">Goes out through DocMagic. Sending reaches the borrower, so it always takes your click. The task closes when DocMagic confirms the send.</span>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { ConditionCard, VestaNote } from "@/lib/vesta/loan";
 import { addVestaNoteAction } from "@/app/(app)/do-actions";
+import { WriteIt } from "./WriteIt";
 
 const when = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
@@ -100,12 +101,12 @@ function Card({ c, loanRef }: { c: ConditionCard; loanRef: string }) {
       {c.link ? <a className="small" href={c.link.url} target="_blank" rel="noreferrer">{c.link.name}</a> : null}
       {c.cancelled && c.cancelReason ? <span className="small muted">Cancelled: {words(c.cancelReason)}</span> : null}
       {c.notes.length ? <div className="stack" style={{ gap: 4 }}>{c.notes.map((n) => <NoteLine key={n.id} n={n} />)}</div> : null}
-      {!c.cancelled ? <NoteBox loanRef={loanRef} conditionId={c.id} taskId={c.taskId} /> : null}
+      {!c.cancelled ? <NoteBox loanRef={loanRef} conditionId={c.id} taskId={c.taskId} about={{ conditionName: c.name, instructions: c.instructions ?? undefined, docs: [...c.requiredDocs.map((d) => `needed ${d}`), ...c.attachedDocs.map((d) => `attached ${d.name} (${d.status})`)] }} /> : null}
     </section>
   );
 }
 
-function NoteBox({ loanRef, conditionId, taskId }: { loanRef: string; conditionId?: string; taskId?: string | null }) {
+function NoteBox({ loanRef, conditionId, taskId, about }: { loanRef: string; conditionId?: string; taskId?: string | null; about?: Parameters<typeof WriteIt>[0]["about"] }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [pending, start] = useTransition();
@@ -113,6 +114,7 @@ function NoteBox({ loanRef, conditionId, taskId }: { loanRef: string; conditionI
   return (
     <div className="btn-row" style={{ alignItems: "center" }}>
       <input className="input" style={{ flex: "1 1 320px" }} placeholder={conditionId ? "Add a note to this condition in Vesta" : "Add a note to the loan in Vesta"} value={text} onChange={(e) => setText(e.target.value)} />
+      {about ? <WriteIt loanRef={loanRef} about={about} text={text} onText={setText} /> : null}
       <button
         type="button"
         className="btn"
