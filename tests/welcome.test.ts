@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pickBest, summarize, quoteRequest, type Quote } from "../lib/pricing";
-import { detailsToken, readToken, missingFields, estimateDti } from "../lib/welcome-state";
+import { detailsToken, readToken, missingFields, estimateDti, pricingLeadSource, HLA_LEAD_SOURCE } from "../lib/welcome-state";
 import { pointsText, summaryDraft, welcomeDraft, welcomeVideo, youTubeThumb, detailsDraft } from "../lib/welcome";
 import { emailHtml } from "../lib/email-template";
 
@@ -98,4 +98,12 @@ test("a one-unit home with no unit count gets 1 unit; multi-unit homes and set c
   assert.equal(unitsToFill({ subjectProperty: { propertyType: "TwoToFourUnitProperty", numberOfUnits: null } }), null);
   assert.equal(unitsToFill({ subjectProperty: { propertyType: "SingleFamily", numberOfUnits: 1 } }), null);
   assert.equal(unitsToFill({}), null);
+});
+
+test("pricing lead source: read from loanProduct, default homeloanagents", () => {
+  assert.equal(pricingLeadSource({ loanProduct: { pricingLeadSource: "homeloanagents" } }), "homeloanagents");
+  assert.equal(pricingLeadSource({ loanProduct: { pricingLeadSource: " " } }), null);
+  assert.equal(pricingLeadSource({ loanProduct: null }), null);
+  assert.equal(pricingLeadSource({}), null);
+  assert.equal(HLA_LEAD_SOURCE(), "homeloanagents");
 });
