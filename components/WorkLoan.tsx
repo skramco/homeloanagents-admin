@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type WorkData } from "@/lib/vesta/work";
-import { addIncome, moveStageNow, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
+import { addIncome, loadStageAssignees, moveStageNow, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
 
@@ -69,6 +69,25 @@ function Stage({ stageName, stageOptions, data }: WorkLoanProps) {
   const { pending, msg, run } = useAct();
   const [to, setTo] = useState(stageOptions[0] ?? "");
   const [sure, setSure] = useState(false);
+  const [who, setWho] = useState<StageAssignees | null>(null);
+  const [assignee, setAssignee] = useState("");
+  const loanRef = `v-${data.vestaId}`;
+  useEffect(() => {
+    let live = true;
+    setWho(null);
+    setAssignee("");
+    if (!to) return;
+    loadStageAssignees(loanRef, to).then((r) => {
+      if (!live) return;
+      setWho(r);
+      if (r.ok && r.role) setAssignee(r.current?.id ?? "");
+    });
+    return () => {
+      live = false;
+    };
+  }, [loanRef, to]);
+  const needs = who?.ok ? who.role : null;
+  const ready = !needs || Boolean(assignee);
   return (
     <section className="card" style={{ gap: 10 }}>
       <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
@@ -80,16 +99,24 @@ function Stage({ stageName, stageOptions, data }: WorkLoanProps) {
           <select className="input" style={{ flex: "0 1 220px" }} value={to} onChange={(e) => { setTo(e.target.value); setSure(false); }} aria-label="Move to stage">
             {stageOptions.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
+          {needs && who?.ok ? (
+            <select className="input" style={{ flex: "0 1 240px" }} value={assignee} onChange={(e) => { setAssignee(e.target.value); setSure(false); }} aria-label={needs}>
+              <option value="">Pick the {needs}</option>
+              {who.people.map((u) => <option key={u.id} value={u.id}>{u.name}{who.current?.id === u.id ? " (assigned now)" : ""}</option>)}
+            </select>
+          ) : null}
           {sure ? (
             <>
-              <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => moveStageNow(`v-${data.vestaId}`, to), () => setSure(false))}>Yes, move to {to}</button>
+              <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => moveStageNow(loanRef, to, needs ? assignee : undefined), () => setSure(false))}>Yes, move to {to}</button>
               <button type="button" className="btn" disabled={pending} onClick={() => setSure(false)}>Cancel</button>
             </>
           ) : (
-            <button type="button" className="btn" disabled={pending || !to} onClick={() => setSure(true)}>Move in Vesta</button>
+            <button type="button" className="btn" disabled={pending || !to || !ready || (to !== "" && who === null)} onClick={() => setSure(true)}>Move in Vesta</button>
           )}
         </div>
       ) : <span className="muted">No other stage to move to.</span>}
+      {who && !who.ok ? <span className="small" style={{ color: "#A3261B" }}>{who.error}</span> : null}
+      {needs ? <span className="small muted">{to} needs a {needs} on the loan in Vesta. The person you pick becomes its primary {needs}.</span> : null}
       <span className="small muted">Cancel, withdraw and decline stay in Vesta, with their adverse-action steps.</span>
       <Msg m={msg} />
     </section>
