@@ -21,6 +21,9 @@ export type TimelineItem = {
   flag?: string | null;
   /** For our message: whether it reached the borrower (or will once sending is on). */
   outgoing?: boolean;
+  /** For our message: its saved id and address, so a person can send it again. */
+  messageId?: string;
+  to?: string | null;
 };
 
 export type LoanTimeline = {
@@ -33,7 +36,7 @@ export type LoanTimeline = {
 };
 
 type Row = {
-  id: string; task_type: string; bot: string; channel: string; subject: string | null;
+  id: string; task_type: string; bot: string; channel: string; to_address: string | null; subject: string | null;
   draft_body: string; final_body: string | null; outcome: string; reviewed_by: string; reviewed_at: string;
   reject_reason: string | null; send_status: string; send_error: string | null; sent_at: string | null;
   in_reply_to: Inbound | null;
@@ -56,7 +59,7 @@ export async function loadLoanTimeline(loanRef: string, vestaLoanId: string | nu
   const db = getSupabaseAdmin();
   const [msgs, events] = await Promise.all([
     db.from("outbound_messages")
-      .select("id, task_type, bot, channel, subject, draft_body, final_body, outcome, reviewed_by, reviewed_at, reject_reason, send_status, send_error, sent_at, in_reply_to")
+      .select("id, task_type, bot, channel, to_address, subject, draft_body, final_body, outcome, reviewed_by, reviewed_at, reject_reason, send_status, send_error, sent_at, in_reply_to")
       .eq("loan_ref", loanRef).order("reviewed_at", { ascending: false }).limit(100),
     vestaLoanId
       ? db.from("vesta_webhook_events").select("id, event_type, change, path, event_at, received_at")
@@ -82,6 +85,8 @@ export async function loadLoanTimeline(loanRef: string, vestaLoanId: string | nu
       text: clip(r.final_body ?? r.draft_body) + (r.reject_reason ? `\n\nWhy rejected: ${r.reject_reason}` : "") + (r.send_error ? `\n\nSend error: ${r.send_error}` : ""),
       status: sendStatus(r),
       outgoing: r.outcome !== "rejected",
+      messageId: r.outcome !== "rejected" && r.final_body ? r.id : undefined,
+      to: r.to_address,
     });
     if (r.send_status === "sent" && !(r.task_type in lastSent)) lastSent[r.task_type] = r.sent_at ?? r.reviewed_at;
   }

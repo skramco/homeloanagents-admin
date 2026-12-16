@@ -184,3 +184,57 @@ export async function approveBatch(drafts: Draft[], sampleIds: string[]): Promis
   }
   return { ok: true, approved, sent, notes: Array.from(new Set(notes)).slice(0, 5) };
 }
+
+/**
+ * Sends a message that was already approved again, as a new saved message (the original stays
+ * as it was), to the same address or another one the person types. For testing that sending
+ * works. Same checks as a first send: sending on, footer, SEND_ONLY_TO, pricing language to Mark.
+ */
+export async function resendMessage(id: string, toOverride?: string): Promise<ReviewResult> {
+  const session = await verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!session) return { ok: false, error: "Your session ended. Sign in again." };
+  if (!supabaseConfigured()) return { ok: false, error: "Supabase isn't set up." };
+  const db = getSupabaseAdmin();
+  const { data, error } = await db.from("outbound_messages").select("*").eq("id", id).maybeSingle();
+  if (error || !data) return { ok: false, error: error?.message ?? "Not found." };
+  const row = data as Record<string, unknown> & { channel: "email" | "sms"; to_address: string | null; subject: string | null; final_body: string | null; outcome: string; monitor: string; in_reply_to: { messageId?: string; cc?: string } | null };
+  if (row.outcome === "rejected" || !row.final_body) return { ok: false, error: "This message was rejected, so there's nothing to send again." };
+  if ((row.monitor === "flagged" || monitor(`${row.subject ?? ""}\n${row.final_body}`).monitor === "flagged") && session.name !== "Mark") {
+    return { ok: false, error: "This mentions pricing or a payment, so only Mark can send it." };
+  }
+  const to = (toOverride ?? "").trim() || row.to_address;
+  if (to && row.channel === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return { ok: false, error: "That isn't an email address." };
+  // A copy only goes along when it's the same recipient; a test send to another address goes alone.
+  const cc = to === row.to_address ? row.in_reply_to?.cc ?? null : null;
+  const blocker = sendBlocker(row.channel, to, row.final_body, cc);
+  if (blocker) return { ok: false, error: `Not sent. ${blocker}` };
+  const now = () => new Date().toISOString();
+  const newId = `${id.split("~resend~")[0]}~resend~${Date.now()}`;
+  const copy = {
+    id: newId,
+    loan_ref: row.loan_ref,
+    vesta_env: row.vesta_env,
+    task_type: row.task_type,
+    bot: row.bot,
+    channel: row.channel,
+    to_address: to,
+    subject: row.subject,
+    draft_body: row.draft_body,
+    final_body: row.final_body,
+    monitor: row.monitor,
+    monitor_note: `Resent by ${session.name} from ${id}`,
+    outcome: row.outcome,
+    reviewed_by: session.name,
+    send_status: "sending",
+    in_reply_to: cc ? { cc } : null,
+  };
+  const ins = await db.from("outbound_messages").insert(copy);
+  if (ins.error) return { ok: false, error: `Couldn't save the resend: ${ins.error.message}` };
+  const out = await deliver({ id: newId, channel: row.channel, to: to!, subject: row.subject, body: row.final_body, cc });
+  if (!out.ok) {
+    await db.from("outbound_messages").update({ send_status: "failed", send_error: out.error, updated_at: now() }).eq("id", newId);
+    return { ok: false, error: `Sending failed: ${out.error}` };
+  }
+  await db.from("outbound_messages").update({ send_status: "sent", provider: out.provider, provider_message_id: out.providerId, sent_at: now(), updated_at: now() }).eq("id", newId);
+  return { ok: true, saved: true, sent: true, note: `Sent again to ${to}.` };
+}
