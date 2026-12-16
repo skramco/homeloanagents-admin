@@ -21,6 +21,10 @@ export async function vestaAsPerson(args: {
   path: string;
   body?: unknown;
   what: string;
+  /** What goes in the log instead of the body, for sensitive values (an SSN is logged as its last 4). */
+  logBody?: unknown;
+  /** The borrower's secure link: Mark sent the link himself (a PROD send needs him), so the borrower may fill an empty item. */
+  borrowerLink?: boolean;
 }): Promise<PersonCallResult> {
   const log = (status: number | null, error: string | null) =>
     getSupabaseAdmin()
@@ -30,10 +34,10 @@ export async function vestaAsPerson(args: {
         template_id: args.templateId ?? null,
         kind: "vesta_api",
         actor: args.person,
-        detail: { via: "admin", what: args.what, method: args.method, path: args.path, env: args.env, status, error, body: args.body ?? null },
+        detail: { via: "admin", what: args.what, method: args.method, path: args.path, env: args.env, status, error: error && args.logBody !== undefined ? error.replace(/\d{3}-?\d{2}-?\d{4}/g, "[SSN]") : error, body: args.logBody !== undefined ? args.logBody : args.body ?? null },
       })
       .then(() => undefined, () => undefined);
-  if (args.env === "prod" && !VESTA_PROD_ROLES.includes(args.person)) {
+  if (args.env === "prod" && !args.borrowerLink && !VESTA_PROD_ROLES.includes(args.person)) {
     const error = "Only Mark can change PROD loans.";
     await log(null, error);
     return { ok: false, status: null, error };

@@ -3,8 +3,11 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type JobKind, type WorkData } from "@/lib/vesta/work";
+import { STATES } from "@/lib/app-gaps";
+import type { Draft } from "@/lib/drafts";
+import { LoanDraftCard, type SendInfo } from "./DraftQueue";
 import { addContactAction, listContactsAction, previewDisclosureAction, sendDisclosureAction, type ContactList } from "@/app/(app)/do-actions";
-import { addIncome, checkJob, listVerificationOrders, miQuotes, orderAssets, orderIncome, orderMi, type MiQuotes, type VerificationOrder, loadStageAssignees, pullCredit, moveStageNow, type JobStart, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
+import { addIncome, checkJob, listVerificationOrders, miQuotes, orderAssets, orderIncome, orderMi, type MiQuotes, type VerificationOrder, loadStageAssignees, pullCredit, moveStageNow, type JobStart, type StageAssignees, recordEconsent, runAus, saveAddress, saveSsn, saveWorkFields, secureLinkDraft, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
 
@@ -34,8 +37,11 @@ function useAct() {
 
 const Msg = ({ m }: { m: { ok: boolean; text: string } | null }) => (m ? <span className="small" style={{ color: m.ok ? "var(--emerald-800)" : "#A3261B" }}>{m.text}</span> : null);
 
-export function Application({ d }: { d: WorkData }) {
+export function Application({ d, send, loanName }: { d: WorkData; send?: SendInfo | null; loanName?: string }) {
   const done = d.application.filter((a) => a.ok).length;
+  const loanRef = `v-${d.vestaId}`;
+  const missingSsn = !d.ssnLast4;
+  const missingAddr = !d.address;
   return (
     <section className="card" style={{ gap: 10 }}>
       <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
@@ -47,7 +53,83 @@ export function Application({ d }: { d: WorkData }) {
           <span key={a.label} className={`pill ${a.ok ? "ok" : a.ok === null ? "muted" : "waiting"}`} title={a.note}>{a.ok ? "✓ " : a.ok === null ? "? " : "Missing: "}{a.label}</span>
         ))}
       </div>
+      <SsnField loanRef={loanRef} last4={d.ssnLast4} />
+      <AddressField loanRef={loanRef} current={d.address} />
+      {missingSsn || missingAddr ? <SecureLinkBox loanRef={loanRef} send={send ?? null} loanName={loanName ?? "this loan"} /> : null}
     </section>
+  );
+}
+
+/** The SSN: shown as its last 4 only, typed masked, saved straight to Vesta (never kept in the admin). */
+function SsnField({ loanRef, last4 }: { loanRef: string; last4: string | null }) {
+  const { pending, msg, run } = useAct();
+  const [edit, setEdit] = useState(!last4);
+  const [v, setV] = useState("");
+  const [show, setShow] = useState(false);
+  if (!edit)
+    return (
+      <div className="btn-row small" style={{ alignItems: "center" }}>
+        <strong>SSN</strong> <span className="mono">•••-••-{last4}</span> <span className="muted">in Vesta</span>
+        <button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => setEdit(true)}>Change</button>
+        <Msg m={msg} />
+      </div>
+    );
+  return (
+    <div className="btn-row" style={{ alignItems: "center" }}>
+      <label className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}><strong>SSN</strong>
+        <input className="input" type={show ? "text" : "password"} inputMode="numeric" autoComplete="off" maxLength={11} placeholder="123-45-6789" style={{ width: 160 }} value={v} onChange={(e) => setV(e.target.value)} />
+      </label>
+      <button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => setShow(!show)}>{show ? "Hide" : "Show"}</button>
+      <button type="button" className="btn primary" disabled={pending || v.replace(/\D/g, "").length !== 9} onClick={() => run(() => saveSsn(loanRef, v), () => { setV(""); setShow(false); setEdit(false); })}>Save to Vesta</button>
+      {last4 ? <button type="button" className="btn link" onClick={() => { setV(""); setEdit(false); }}>Cancel</button> : null}
+      <span className="small muted">Goes straight to Vesta. The admin keeps only the last 4.</span>
+      <Msg m={msg} />
+    </div>
+  );
+}
+
+function AddressField({ loanRef, current }: { loanRef: string; current: string | null }) {
+  const { pending, msg, run } = useAct();
+  const [edit, setEdit] = useState(!current);
+  const [a, setA] = useState({ line: "", city: "", state: "", zip: "" });
+  const set = (k: keyof typeof a) => (e: { target: { value: string } }) => setA({ ...a, [k]: e.target.value });
+  if (!edit)
+    return (
+      <div className="btn-row small" style={{ alignItems: "center" }}>
+        <strong>Property</strong> <span>{current}</span>
+        <button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => setEdit(true)}>Change</button>
+        <Msg m={msg} />
+      </div>
+    );
+  return (
+    <div className="btn-row" style={{ alignItems: "center" }}>
+      <strong className="small">Property address</strong>
+      <input className="input" placeholder="Street address" style={{ flex: "2 1 220px" }} value={a.line} onChange={set("line")} />
+      <input className="input" placeholder="City" style={{ flex: "1 1 140px" }} value={a.city} onChange={set("city")} />
+      <select className="input" style={{ flex: "0 1 90px" }} value={a.state} onChange={set("state")} aria-label="State">
+        <option value="" disabled>State</option>
+        {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+      </select>
+      <input className="input" placeholder="ZIP" inputMode="numeric" maxLength={10} style={{ flex: "0 1 100px" }} value={a.zip} onChange={set("zip")} />
+      <button type="button" className="btn primary" disabled={pending || !a.line.trim() || !a.city.trim() || !a.state || !a.zip.trim()} onClick={() => run(() => saveAddress(loanRef, a), () => setEdit(false))}>Save to Vesta</button>
+      {current ? <button type="button" className="btn link" onClick={() => setEdit(false)}>Cancel</button> : null}
+      <Msg m={msg} />
+    </div>
+  );
+}
+
+/** Drafts the secure-link email to the borrower. It reaches the borrower, so it goes out only on a person's Approve and send. */
+function SecureLinkBox({ loanRef, send, loanName }: { loanRef: string; send: SendInfo | null; loanName: string }) {
+  const [pending, start] = useTransition();
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  if (draft && send) return <div className="stack" style={{ gap: 6 }}><span className="small muted">Check the email, then Approve and send. The borrower enters the items on a secure page; they go straight to Vesta.</span><LoanDraftCard d={draft} loanName={loanName} send={send} /></div>;
+  return (
+    <div className="btn-row small" style={{ alignItems: "center" }}>
+      <span className="muted">Rather the borrower enter it?</span>
+      <button type="button" className="btn" disabled={pending || !send} title={send ? "Drafts an email with a secure link. You review it and send it." : "Sending isn't set up on this page."} onClick={() => start(async () => { setErr(null); const r = await secureLinkDraft(loanRef); if (r.ok) setDraft(r.draft); else setErr(r.error); })}>{pending ? "Drafting…" : "Send to borrower"}</button>
+      {err ? <span style={{ color: "#A3261B" }}>{err}</span> : null}
+    </div>
   );
 }
 

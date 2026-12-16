@@ -18,7 +18,8 @@ const S: Record<string, string[]> = {
   // ── Setup ──
   "SU-01": [
     "Check the 6 TRID items are in Vesta: borrower name, income, SSN, property address, estimated value, loan amount.",
-    "If any are missing, click Fill in and add them. They save straight to the Vesta loan.",
+    "If any are missing, click Fill in and add them. They save straight to the Vesta loan. The SSN is typed masked and the admin keeps only its last 4.",
+    "Or click Send to borrower: it drafts an email with a secure link where the borrower enters the SSN and property address. You review it and send it; their answers go straight to Vesta.",
     "Vesta sets the application date (TRID trigger date) once all 6 are in. This task closes from that date.",
   ],
   "SU-02": [

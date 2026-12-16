@@ -31,7 +31,7 @@ export type BotCheck = {
 
 export type Snapshot = { loan: unknown; documents: unknown; notes: unknown; conditions: unknown; contacts: unknown; disclosures: unknown };
 
-const SKIP = /(^|\.)(id|.*Id|.*Guid|.*Url|.*Hash|ssn|.*Ssn|taxIdentifier.*|.*Password|.*Token|.*Base64|\$.*)$/;
+const SKIP = /(^|\.)(id|.*Id|.*Guid|.*Url|.*Hash|ssn|.*Ssn|taxIdentifier.*|.*TaxpayerIdentifier.*|.*[Aa]ccountNumber|.*Password|.*Token|.*Base64|\$.*)$/;
 const MAX_LINES = 450;
 
 /** Every scalar field on the loan, as "path: value", skipping ids and secrets. Arrays are walked a little. */
