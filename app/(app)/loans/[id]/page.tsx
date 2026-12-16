@@ -18,15 +18,22 @@ import { readWorkData } from "@/lib/vesta/work";
 import { vestaLoanUrl } from "@/lib/tasks/vesta-actions";
 import { loadWelcome } from "@/lib/welcome-state";
 import { rowFor, sentStates } from "@/lib/welcome-run";
-import { loadStoredDrafts } from "@/lib/draft-store";
-import { polishDrafts, type Draft } from "@/lib/drafts";
+import { loadStoredDrafts, saveDrafts } from "@/lib/draft-store";
+import { draftsForContexts, openConditions, polishDrafts, type Draft } from "@/lib/drafts";
+import type { Loan } from "@/lib/types";
 import { reviewedIds } from "@/lib/reviews";
 import { sendInfo } from "@/lib/send";
 
 /** Today's drafted messages for this loan that nobody has approved or rejected yet. */
-async function waitingDrafts(env: Awaited<ReturnType<typeof currentVestaEnv>>, loanRef: string): Promise<Draft[]> {
+async function waitingDrafts(env: Awaited<ReturnType<typeof currentVestaEnv>>, loan: Loan, raw: Record<string, unknown> | null | undefined, rawConditions: unknown[] | null | undefined): Promise<Draft[]> {
+  const loanRef = loan.id;
   const stored = await loadStoredDrafts(env, [loanRef]);
-  const mine = stored.drafts.filter((d) => d.loanId === loanRef);
+  let mine = stored.drafts.filter((d) => d.loanId === loanRef);
+  // Not drafted yet today (a brand-new application, say): draft it now from the live loan and save it.
+  if (stored.available && !stored.loans.has(loanRef) && raw) {
+    mine = await draftsForContexts([{ loan, vLoan: raw, conditions: openConditions(rawConditions ?? []) }], env);
+    await saveDrafts(env, [loanRef], mine);
+  }
   if (!mine.length) return [];
   const done = await reviewedIds(mine.map((d) => d.id));
   if (!done) return [];
@@ -49,7 +56,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
     loadStageHistory(env, vestaId),
     loadWelcome(env, [vestaId]).catch(() => new Map()),
     sentStates([loan.id]).catch(() => new Map()),
-    waitingDrafts(env, loan.id).catch(() => [] as Draft[]),
+    waitingDrafts(env, loan, raw as Record<string, unknown> | null, rawConditions).catch(() => [] as Draft[]),
   ]);
   // The pricing task (SU-09) opens the welcome sequence's pricing card for this loan.
   const pricing = raw ? rowFor(loan, raw as Record<string, unknown>, welcome.get(vestaId.toLowerCase()) ?? {}, sent) : null;

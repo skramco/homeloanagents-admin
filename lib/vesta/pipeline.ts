@@ -249,7 +249,7 @@ export async function loadVestaPipeline(): Promise<VestaPipelineResult> {
 /** The pipeline view for a given environment (no cookie needed, e.g. for the scheduled sync). */
 export async function loadVestaPipelineFor(
   env: VestaEnv,
-  opts: { view?: ViewChoice; maxPages?: number } = {},
+  opts: { view?: ViewChoice; maxPages?: number; sort?: { columnId: string; direction: "Ascending" | "Descending" }; limit?: number } = {},
 ): Promise<VestaPipelineResult> {
   const c = await resolvedVestaConfig(env, opts.view);
   const maxPages = opts.maxPages ?? MAX_PAGES;
@@ -265,11 +265,14 @@ export async function loadVestaPipelineFor(
       const body: Record<string, unknown> = {
         pipelineViewId: c.pipelineViewId,
         userId: c.userId,
-        limit: PAGE_SIZE,
+        limit: opts.limit ?? PAGE_SIZE,
         offset: page * PAGE_SIZE,
         filters: [],
       };
-      if (c.sortColumnId) {
+      if (opts.sort) {
+        body.sortColumnId = opts.sort.columnId;
+        body.sortDirection = opts.sort.direction;
+      } else if (c.sortColumnId) {
         body.sortColumnId = c.sortColumnId;
         body.sortDirection = "Ascending";
       }
