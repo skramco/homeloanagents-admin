@@ -7,8 +7,8 @@ import { CLEARED, STATUS_LABEL, dueText } from "@/lib/tasks/engine";
 import { phaseOwner } from "@/lib/tasks/stages";
 import { ALWAYS_RULE, TASK_ACTIONS, canAlways } from "@/lib/tasks/task-kinds";
 import type { WelcomeRow } from "@/lib/welcome-run";
-import { markTaskDone, finishStageForTestAction } from "@/app/(app)/task-actions";
-import { doTaskAction, setAlwaysAction } from "@/app/(app)/do-actions";
+import { finishStageForTestAction } from "@/app/(app)/task-actions";
+import { doTaskAction, doneWithNoteAction, setAlwaysAction, skipWithNoteAction } from "@/app/(app)/do-actions";
 import { runPricingAction } from "@/app/(app)/welcome-actions";
 import { FactsPanel, TaskDetail, TONE, StateDetails, type LoanTasksProps } from "./tasks/LoanTasks";
 import { Application, AusBox, CreditBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
@@ -168,6 +168,8 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
   const t = x.t;
   const a = TASK_ACTIONS[t.id];
   const { pending, msg, run } = useRun();
+  const [noting, setNoting] = useState(false);
+  const [what, setWhat] = useState("");
   const cleared = CLEARED.includes(x.status);
   const blockers = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
   const blocked = blockers.length > 0;
@@ -197,12 +199,22 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
           {!cleared && doLabel ? (
             <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
           ) : null}
-          {!cleared ? (
-            <button type="button" className="btn" disabled={pending || blocked} title={blocked ? `Waiting on ${blockers.join(", ")}` : "You did this yourself"} onClick={() => run(() => markTaskDone(p.loanRef, t.id, "Marked done on the loan page", "vesta_ui"))}>I did it</button>
+          {!cleared && !a?.selfCompletes ? (
+            <button type="button" className="btn" disabled={pending || blocked} aria-expanded={noting} title={blocked ? `Waiting on ${blockers.join(", ")}` : "Writes what you did as a note on the Vesta loan, then closes the task"} onClick={() => setNoting(!noting)}>Done</button>
+          ) : null}
+          {!cleared && a?.canSkip ? (
+            <button type="button" className="btn" disabled={pending} title="Closes the task with a note on the Vesta loan" onClick={() => run(() => skipWithNoteAction(p.loanRef, t.id, `${a.canSkip}${p.program ? ` (${p.program})` : ""}`))}>{a.canSkip}</button>
           ) : null}
           {canAlways(t.id) ? <AlwaysSwitch id={t.id} p={p} on={always} /> : null}
         </span>
       </div>
+      {noting && !cleared ? (
+        <div className="btn-row" style={{ alignItems: "center", padding: "0 16px 10px" }}>
+          <input className="input" style={{ flex: "1 1 360px" }} autoFocus placeholder={`What did you do or check? Proof: ${t.output}`} value={what} onChange={(e) => setWhat(e.target.value)} />
+          <button type="button" className="btn primary" disabled={pending || !what.trim()} onClick={() => run(() => doneWithNoteAction(p.loanRef, t.id, what), () => { setNoting(false); setWhat(""); })}>Save note in Vesta and close</button>
+          <span className="small muted">Goes on the Vesta loan as a note. The task closes only if Vesta saves it.</span>
+        </div>
+      ) : null}
       {msg ? <div style={{ padding: "0 16px 8px" }}><Note m={msg} /></div> : null}
       {children}
     </div>

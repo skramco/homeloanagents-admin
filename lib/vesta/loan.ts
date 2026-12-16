@@ -18,6 +18,35 @@ type Json = Record<string, unknown>;
 export type DetailRow = { label: string; value: string };
 export type DetailSection = { title: string; rows: DetailRow[] };
 export type BorrowerCard = { name: string; rows: DetailRow[] };
+export type VestaNote = { id: string; text: string; by: string | null; at: string | null; conditionId: string | null; taskId: string | null };
+/** One Vesta condition with everything a processor needs to work it from the admin. */
+export type ConditionCard = {
+  id: string;
+  taskId: string | null;
+  name: string;
+  objective: string | null;
+  /** Vesta's own status words, e.g. Ready, NotReadyToApprove, ReadyToApprove, Approved. */
+  vestaStatus: string;
+  conditionStatus: string | null;
+  category: string;
+  timing: string;
+  severity: string | null;
+  source: string | null;
+  type: string | null;
+  forWhom: string | null;
+  instructions: string | null;
+  borrowerMessage: string | null;
+  requiredDocs: string[];
+  attachedDocs: { name: string; status: string; uploaded: string }[];
+  atFault: string[];
+  readySince: string | null;
+  completedAt: string | null;
+  completedBy: string | null;
+  cancelled: boolean;
+  cancelReason: string | null;
+  notes: VestaNote[];
+  link: { name: string; url: string } | null;
+};
 export type VestaCondition = Condition & { category: string; timing: string; message: string | null };
 export type VestaDocument = { name: string; status: string; uploaded: string; expired: boolean };
 
@@ -36,6 +65,10 @@ export type VestaLoanDetail = {
   errors: string[];
   /** The full Vesta loan, server-side only (for the task engine). Strip before passing to the browser. */
   raw?: Json | null;
+  /** Every condition with its full detail, cancelled ones included (Conditions tab). */
+  conditionCards: ConditionCard[];
+  /** Notes on the Vesta loan, newest first. */
+  notes: VestaNote[];
   /** The conditions as Vesta sent them, server-side only (saved for the draft builder). Strip before passing to the browser. */
   rawConditions?: unknown[] | null;
 };
@@ -259,6 +292,47 @@ function mapCondition(c: Json): VestaCondition | null {
   };
 }
 
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => plain(x)).filter((x): x is string => Boolean(x)) : []);
+
+function mapNote(n: Json): VestaNote {
+  return { id: String(n.id ?? ""), text: plain(n.message) ?? "", by: plain(n.createdBy), at: plain(n.createdAt), conditionId: plain(n.conditionId), taskId: plain(n.objectiveTaskId) };
+}
+
+function conditionCard(c: Json, docs: Map<string, Json>, notes: VestaNote[]): ConditionCard {
+  const status = String(c.status ?? "");
+  const id = String(c.id ?? c.conditionId ?? "");
+  const required = (Array.isArray(c.documentConditions) ? (c.documentConditions as Json[]) : []).flatMap((dc) => (Array.isArray(dc.requiredDocumentTypes) ? (dc.requiredDocumentTypes as Json[]).map((t) => plain(t.name)).filter((x): x is string => Boolean(x)) : []));
+  const attached = strs(c.associatedDocumentIds).map((d) => docs.get(d.toLowerCase())).filter((d): d is Json => Boolean(d)).map(mapDocument);
+  const inline = (Array.isArray(c.notes) ? (c.notes as Json[]) : []).map(mapNote);
+  const seen = new Set(inline.map((n) => n.id));
+  return {
+    id,
+    taskId: plain(c.taskId),
+    name: plain(c.taskTemplateName) ?? plain(c.documentTypeName) ?? plain(c.objectiveName) ?? "Condition",
+    objective: plain(c.objectiveName),
+    vestaStatus: status,
+    conditionStatus: plain(c.conditionStatus),
+    category: plain(c.conditionCategory) ?? "",
+    timing: plain(c.conditionTiming) ?? "",
+    severity: plain(c.conditionSeverity),
+    source: plain(c.conditionSource),
+    type: plain(c.taskTemplateType),
+    forWhom: plain(c.entityDisplayName),
+    instructions: plain(c.instructionsOverride) ?? plain(c.internalInstructions) ?? plain(c.instructions) ?? plain(c.instruction) ?? plain(c.additionalInstructions),
+    borrowerMessage: plain(c.externalFacingMessage),
+    requiredDocs: [...new Set(required)],
+    attachedDocs: attached,
+    atFault: strs(c.conditionAtFaultUsers),
+    readySince: plain(c.lastReadyAt) ?? plain(c.firstReadyAt),
+    completedAt: plain(c.completedAt),
+    completedBy: plain(c.completedBy),
+    cancelled: /cancel/i.test(status) || /cancel/i.test(String(c.conditionStatus ?? "")),
+    cancelReason: plain(c.cancellationReasonDescription) ?? plain(c.cancellationReason),
+    notes: [...inline, ...notes.filter((n) => (n.conditionId === id || (n.taskId && n.taskId === plain(c.taskId))) && !seen.has(n.id))],
+    link: plain(c.externalLinkUrl) ? { name: plain(c.externalLinkName) ?? "Link", url: plain(c.externalLinkUrl)! } : null,
+  };
+}
+
 function mapDocument(d: Json): VestaDocument {
   return {
     name: plain(d.nameOverride) ?? plain(d.documentTypeName) ?? "Document",
@@ -279,10 +353,11 @@ export async function getJson(path: string, env?: VestaEnv): Promise<unknown> {
 
 export async function loadVestaLoanDetail(vestaLoanId: string): Promise<VestaLoanDetail> {
   const id = encodeURIComponent(vestaLoanId);
-  const [loanR, condR, docR] = await Promise.allSettled([
+  const [loanR, condR, docR, noteR] = await Promise.allSettled([
     getJson(`/loans/${id}`),
     getJson(`/loans/${id}/objective-conditions`),
     getJson(`/loans/${id}/documents`),
+    getJson(`/loans/${id}/notes`),
   ]);
   const errors: string[] = [];
   const why = (r: PromiseRejectedResult) => (r.reason instanceof Error ? r.reason.message : String(r.reason));
@@ -301,7 +376,12 @@ export async function loadVestaLoanDetail(vestaLoanId: string): Promise<VestaLoa
     documents = (docR.value as Json[]).filter((d) => d.status !== "Archived").map(mapDocument);
   } else if (docR.status === "rejected") errors.push(`Documents: ${why(docR)}`);
 
+  const notes = noteR.status === "fulfilled" && Array.isArray(noteR.value) ? (noteR.value as Json[]).map(mapNote).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")) : [];
+  if (noteR.status === "rejected") errors.push(`Notes: ${why(noteR)}`);
+  const docsById = new Map(docR.status === "fulfilled" && Array.isArray(docR.value) ? (docR.value as Json[]).map((d) => [String(d.id ?? "").toLowerCase(), d] as const) : []);
+  const conditionCards = condR.status === "fulfilled" && Array.isArray(condR.value) ? (condR.value as Json[]).map((c) => conditionCard(c, docsById, notes)) : [];
+
   const raw = loanR.status === "fulfilled" && isObj(loanR.value) ? loanR.value : null;
   const rawConditions = condR.status === "fulfilled" && Array.isArray(condR.value) ? (condR.value as unknown[]) : null;
-  return { ...base, conditions, documents, errors, raw, rawConditions };
+  return { ...base, conditions, conditionCards, notes, documents, errors, raw, rawConditions };
 }
