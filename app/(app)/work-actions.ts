@@ -11,7 +11,7 @@ import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import { getJson } from "@/lib/vesta/loan";
 import { vestaAsPerson } from "@/lib/vesta/person-write";
-import { AUS_ENGINES, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
+import { ausJobText, AUS_ENGINES, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
 import { stageMoveBot, stageRole } from "@/lib/tasks/stage-move";
 import { recordTask } from "@/lib/tasks/store";
 
@@ -168,12 +168,30 @@ export async function recordEconsent(loanRef: string, method: "Electronic" | "Ve
   return refresh(loanRef, `eConsent recorded in Vesta (${method.toLowerCase()}). SU-04 is done.`);
 }
 
-/** Submits the loan to DU or LPA. The findings show in Vesta when the run finishes. */
-export async function runAus(loanRef: string, engine: string): Promise<WorkResult> {
+export type AusResult = { ok: true; note: string; jobId: string } | { ok: false; error: string };
+
+/** Submits the loan to DU or LPA. Returns the job; the page then checks it until it finishes. */
+export async function runAus(loanRef: string, engine: string): Promise<AusResult> {
   const s = await setup(loanRef);
   if ("error" in s) return { ok: false, error: s.error! };
   const e = AUS_ENGINES.find((x) => x.value === engine);
   if (!e) return { ok: false, error: "Pick DU or LPA." };
   const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "SU-08", method: "POST", path: `/loans/${encodeURIComponent(s.vestaId)}/aus`, body: { underwritingEngine: e.value, submittingPartyType: "Lender" }, what: `run ${e.label}` });
-  return r.ok ? refresh(loanRef, `${e.label} submitted. Findings show in Vesta when the run finishes; then mark SU-08 done.`) : { ok: false, error: r.error };
+  if (!r.ok) return { ok: false, error: `${r.error} Vesta gives no reason for this one; it usually means the loan needs credit pulled first.` };
+  const jobId = typeof r.data === "string" ? r.data : "";
+  return jobId ? { ok: true, note: `${e.label} submitted.`, jobId } : { ok: false, error: "Vesta took the request but returned no job to follow. Check AUS in Vesta." };
+}
+
+/** Where an AUS job stands. */
+export async function checkAus(loanRef: string, jobId: string): Promise<{ done: boolean; ok: boolean; text: string }> {
+  const vestaId = vestaIdOf(loanRef);
+  if (!(await who()) || !vestaId || !/^[0-9a-f-]{36}$/i.test(jobId)) return { done: true, ok: false, text: "Your session ended. Sign in again." };
+  const env = await currentVestaEnv();
+  try {
+    const out = ausJobText(await getJson(`/loans/${encodeURIComponent(vestaId)}/aus/${encodeURIComponent(jobId)}`, env));
+    if (out.done) revalidatePath(`/loans/${loanRef}`);
+    return out;
+  } catch (e) {
+    return { done: true, ok: false, text: `Couldn't read the AUS job: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }
