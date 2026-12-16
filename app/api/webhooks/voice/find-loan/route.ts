@@ -24,6 +24,29 @@ const ASK_TEXT: Record<string, string> = {
   property_zip: "the ZIP code of the property",
 };
 
+/**
+ * Health check for setting up the tool: GET with the same Bearer token. Says which Vesta
+ * environment the phone line looks in and how many saved loans it can match against.
+ */
+export async function GET(req: Request) {
+  const secret = voiceSecret();
+  if (!secret) return NextResponse.json({ ok: false, error: "VOICE_TOOL_SECRET isn't set on this site" }, { status: 503 });
+  if (!authorized(req, secret)) return NextResponse.json({ ok: false, error: "unauthorized: the Bearer token doesn't match VOICE_TOOL_SECRET" }, { status: 401 });
+  try {
+    const list = await loadCallerCandidates(voiceEnv());
+    return NextResponse.json({
+      ok: true,
+      env: voiceEnv(),
+      loans: list.length,
+      withPhone: list.filter((c) => c.phones.length).length,
+      withLoanNumber: list.filter((c) => c.loanNumber).length,
+      withEmail: list.filter((c) => c.emails.length).length,
+    });
+  } catch (err) {
+    return NextResponse.json({ ok: false, env: voiceEnv(), error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+  }
+}
+
 export async function POST(req: Request) {
   const secret = voiceSecret();
   if (!secret) return NextResponse.json({ error: "VOICE_TOOL_SECRET isn't set" }, { status: 503 });
@@ -45,10 +68,12 @@ export async function POST(req: Request) {
   try {
     candidates = await loadCallerCandidates(voiceEnv());
   } catch (err) {
-    console.error("voice find-loan: candidates failed", err instanceof Error ? err.message : err);
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error("voice find-loan: candidates failed", reason);
     return NextResponse.json({
       found: false,
       verified: false,
+      reason: `lookup_failed: ${reason}`,
       say: `I can't look up loans right now. You can email ${SUPPORT} and our team will reply with your status, or I can have a team member follow up with you.`,
     });
   }

@@ -5,15 +5,24 @@
 
 import { timingSafeEqual } from "node:crypto";
 
-export function voiceSecret(): string | null {
-  return process.env.VOICE_TOOL_SECRET?.trim() || null;
+/** Strips what tends to get pasted along with a token: "Bearer " (even twice), quotes, spaces. */
+export function cleanToken(v: string | null | undefined): string {
+  let t = String(v ?? "").trim();
+  for (let i = 0; i < 3; i++) t = t.replace(/^Bearer[\s:]+/i, "").replace(/^["'`]+|["'`]+$/g, "").trim();
+  return t;
 }
 
+export function voiceSecret(): string | null {
+  return cleanToken(process.env.VOICE_TOOL_SECRET) || null;
+}
+
+/** Bearer token, or an X-Api-Key header, matching VOICE_TOOL_SECRET. */
 export function authorized(req: Request, secret: string): boolean {
-  const h = req.headers.get("authorization") ?? "";
-  const got = Buffer.from(h.replace(/^Bearer\s+/i, "").trim());
   const want = Buffer.from(secret);
-  return got.length === want.length && timingSafeEqual(got, want);
+  return [req.headers.get("authorization"), req.headers.get("x-api-key")].some((h) => {
+    const got = Buffer.from(cleanToken(h));
+    return got.length > 0 && got.length === want.length && timingSafeEqual(got, want);
+  });
 }
 
 /** Reads a JSON body, or form fields, into a flat object of strings. */

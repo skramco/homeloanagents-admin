@@ -80,3 +80,15 @@ test("verified token round-trips and rejects tampering and expiry", () => {
   assert.equal(readVerifiedToken("s3cret", t, 1_000 + 61 * 60_000), null);
   assert.equal(readVerifiedToken("s3cret", t.replace(/^./, "x"), 2_000), null);
 });
+
+test("voice tool auth tolerates pasted prefixes and quotes", async () => {
+  const { authorized, cleanToken } = await import("../lib/voice/auth");
+  assert.equal(cleanToken(' "Bearer abc123" '), "abc123");
+  assert.equal(cleanToken("Bearer Bearer abc123"), "abc123");
+  const req = (h: Record<string, string>) => new Request("https://x/", { method: "POST", headers: h });
+  assert.ok(authorized(req({ authorization: "Bearer abc123" }), "abc123"));
+  assert.ok(authorized(req({ authorization: "Bearer Bearer abc123" }), "abc123"));
+  assert.ok(authorized(req({ "x-api-key": "abc123" }), "abc123"));
+  assert.ok(!authorized(req({ authorization: "Bearer nope" }), "abc123"));
+  assert.ok(!authorized(req({}), "abc123"));
+});
