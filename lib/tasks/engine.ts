@@ -555,6 +555,9 @@ export function buildChecklist(facts: LoanFacts, savedRows: TaskRow[] = [], sett
     if (id === "DS-14" && f.dates.le_latest_sent_at && f.dates.lock_date && f.dates.le_latest_sent_at >= f.dates.lock_date) {
       evidence = { label: "le_latest_sent_at", date: f.dates.le_latest_sent_at, source: "vesta" };
     }
+    // The task's own Vesta field (vesta-proof.ts): filled in Vesta, or from the task here.
+    const proof = f.proof?.[id];
+    if (!evidence && proof) evidence = { label: proof.label, date: proof.date, source: "vesta" };
     const vestaSigned = Boolean(evidence) && /underwriter/.test(t.human_role ?? "");
 
     // Dates.

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { TEMPLATES } from "../lib/tasks/map";
 import { DONE_STEP, STEP_IDS, stepsFor } from "../lib/tasks/task-steps";
 import { ALWAYS_TASKS, TASK_ACTIONS, canAlways } from "../lib/tasks/task-kinds";
-import { deliveryNote, externalDeliveryBody, findDelivery } from "../lib/tasks/delivery";
+import { externalDeliveryBody, findDelivery } from "../lib/tasks/delivery";
+import { PACKAGE_OF, PROOF, proofPatch, readProof } from "../lib/tasks/vesta-proof";
+import { buildChecklist, DEFAULT_SETTINGS } from "../lib/tasks/engine";
+import { factsFromVestaLoan } from "../lib/tasks/facts";
 import { checkGrokAnswer, keywordCheck, snapshotLines } from "../lib/tasks/bot-check";
 
 test("every task on the map has its own steps to complete", () => {
@@ -14,19 +17,34 @@ test("every task on the map has its own steps to complete", () => {
   assert.deepEqual(unknown, [], "steps written for ids that aren't on the map");
 });
 
-test("tasks with no button end with how Done works; self-completing ones don't", () => {
-  assert.equal(stepsFor("PR-31").at(-1), DONE_STEP);
+test("tasks end with how they close: their Vesta field, their own button, or Done", () => {
+  assert.equal(stepsFor("PR-03").at(-1), DONE_STEP);
   assert.notEqual(stepsFor("SU-06").at(-1), DONE_STEP);
-  assert.match(stepsFor("DS-05").join(" "), /Check Vesta/);
+  assert.match(stepsFor("DS-05").at(-1)!, /Closes by itself when Vesta records "Home Loan Toolkit sent"/);
+  assert.match(stepsFor("PR-02").at(-1)!, /Fill it in on this task/);
   assert.match(stepsFor("CA-DOC")[0], /California/);
+  assert.ok(!Object.values(TASK_ACTIONS).some((a) => a.doIt === "Check Vesta"));
+  assert.ok(ALWAYS_TASKS.includes("DS-02") && !canAlways("DS-05"));
 });
 
-test("delivery tasks may be Always (internal: read Vesta, write a note); borrower-facing ones still can't", () => {
-  for (const id of ["DS-05", "DS-06", "DS-07", "CT-08"]) assert.ok(canAlways(id), id);
-  assert.ok(!canAlways("DS-03"));
-  assert.ok(!canAlways("SU-06"));
-  assert.ok(ALWAYS_TASKS.includes("DS-02"));
-  assert.equal(TASK_ACTIONS["DS-05"].delivery?.types[0], "HomeLoanToolkit");
+test("package documents ride with the disclosure task, and every proof field names a task on the map", () => {
+  for (const [id, parent] of Object.entries(PACKAGE_OF)) assert.equal(parent, "DS-03", id);
+  for (const id of Object.keys(PROOF)) assert.ok(TEMPLATES.some((t) => t.id === id), id);
+  assert.equal(TASK_ACTIONS["DS-05"], undefined);
+});
+
+test("a filled Vesta field closes its task; writable fields patch the right place", () => {
+  const vLoan = { homeLoanToolkitInitialSentDate: "2026-12-15", intentToProceedDate: "2026-12-16", subjectProperty: { titleOrderedDate: "2026-12-16T20:00:00Z" }, loanDeliveries: [{ deliveryType: "Form4506C", disclosureStatus: "Sent", sentTimestamp: "2026-12-15T18:00:00Z" }] };
+  const proof = readProof(vLoan);
+  assert.equal(proof["DS-05"].date, "2026-12-15");
+  assert.equal(proof["PR-02"].date, "2026-12-16");
+  assert.equal(proof["DS-10"].date, "2026-12-15");
+  const facts = factsFromVestaLoan({ ...vLoan, tridTriggeredDate: "2026-12-15" } as never);
+  const c = buildChecklist(facts, [], DEFAULT_SETTINGS);
+  assert.ok(c.byId.get("DS-10")?.evidence, "4506-C closes from the Vesta delivery");
+  assert.deepEqual(proofPatch(PROOF["PR-02"], "abc", "2026-12-16"), { path: "/loans/abc/subject-property", body: { titleOrderedDate: "2026-12-16T20:00:00Z" } });
+  assert.deepEqual(proofPatch(PROOF["DS-11"], "abc", "2026-12-16"), { path: "/loans/abc", body: { intentToProceedDate: "2026-12-16" } });
+  assert.equal(proofPatch(PROOF["PR-05"], "abc", "2026-12-16"), null, "appraisal ordered is Vesta's own");
 });
 
 test("findDelivery reads loanDeliveries, skips failed ones, and falls back to the loan's sent date", () => {
@@ -40,7 +58,6 @@ test("findDelivery reads loanDeliveries, skips failed ones, and falls back to th
   };
   const t = findDelivery(loan, ["HomeLoanToolkit"]);
   assert.ok(t.found && t.deliveryId === "b" && t.receivedAt);
-  if (t.found) assert.match(deliveryNote("Your Home Loan Toolkit", t), /delivered through Vesta on Dec 15, 2026, received Dec 16, 2026/);
   assert.ok(findDelivery(loan, ["HomeCounselingDisclosure"]).found);
   assert.equal(findDelivery(loan, ["SSPL", "LoanEstimate"]).found, false, "an LE without the SSPL doesn't prove the SSPL");
   const none = findDelivery({ loanDeliveries: [loan.loanDeliveries[0]] }, ["HomeLoanToolkit"]);

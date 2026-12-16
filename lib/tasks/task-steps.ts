@@ -11,6 +11,7 @@
 
 import { TASK_ACTIONS } from "./task-kinds";
 import { ROLE_LABEL, TEMPLATE_BY_ID } from "./map";
+import { PROOF } from "./vesta-proof";
 import { OUTSIDE_ROLES, ROLE_PEOPLE } from "./people";
 
 const S: Record<string, string[]> = {
@@ -116,42 +117,36 @@ const S: Record<string, string[]> = {
   "DS-03": [
     "Wait for the compliance test to pass (DS-02).",
     "Click Preview and send, build the DocMagic package and check it.",
-    "Send it. Vesta records the Loan Estimate delivery and this task closes. The same package carries the Toolkit, counseling list, ECOA notice and SSPL.",
+    "Send it. Vesta records each delivery: the Loan Estimate closes this task, and the documents in the package (Toolkit, counseling list, ECOA notice, SSPL, 4506-C) close as Vesta records each one.",
   ],
   "DS-04": [
     "The Written List of Service Providers goes out in the initial disclosure package (DS-03).",
-    "After it's sent, click Do it: Check Vesta. The bot finds the delivery, notes it on the Vesta loan and closes the task.",
-    "Mailed or handed over outside Vesta? Record the delivery in the box on this task.",
+    "Nothing to do on its own: it closes by itself when Vesta records the delivery.",
   ],
   "DS-05": [
     "Your Home Loan Toolkit goes out in the initial disclosure package (DS-03). Purchase loans only.",
-    "After it's sent, click Do it: Check Vesta. The bot finds the delivery, notes it on the Vesta loan and closes the task.",
-    "Mailed or handed over outside Vesta? Record the delivery in the box on this task.",
+    "Nothing to do on its own: it closes by itself when Vesta records the delivery.",
   ],
   "DS-06": [
     "The homeownership counseling list goes out in the initial disclosure package (DS-03).",
-    "After it's sent, click Do it: Check Vesta. The bot finds the delivery, notes it on the Vesta loan and closes the task.",
-    "Mailed or handed over outside Vesta? Record the delivery in the box on this task.",
+    "Nothing to do on its own: it closes by itself when Vesta records the delivery.",
   ],
   "DS-07": [
     "The ECOA notice of the right to a copy of valuations goes out in the initial disclosure package (DS-03).",
-    "After it's sent, click Do it: Check Vesta. The bot finds the delivery, notes it on the Vesta loan and closes the task.",
-    "Mailed or handed over outside Vesta? Record the delivery in the box on this task.",
+    "Nothing to do on its own: it closes by itself when Vesta records the delivery.",
   ],
   "DS-08": [
     "Check the state card under Loan facts for this state's required initial disclosures.",
     "Confirm each one is in the DocMagic initial package (DS-03) before it is sent.",
-    "Click Ask the bot to check the sent package, or say in your note which state forms went out.",
+    "After the package goes out, click Done and say which state forms were in it.",
   ],
   "DS-09": [
     "The privacy notice goes in the initial disclosure package (DS-03). The Affiliated Business disclosure is only needed if we refer the borrower to an affiliate.",
-    "After it's sent, click Do it: Check Vesta. The bot finds the delivery and closes the task.",
-    "No affiliate referred? Say so in your note when you click Done.",
+    "It closes by itself when Vesta records the delivery.",
   ],
   "DS-10": [
     "The 4506-C and borrower authorizations go out for signature in the initial package (DS-03).",
-    "When the borrower has signed, click Do it: Check Vesta. The bot finds the signed form and closes the task.",
-    "Signed on paper? Upload it to Vesta and record the delivery in the box on this task.",
+    "It closes by itself when Vesta records the 4506-C delivery.",
   ],
   "DS-11": [
     "Ask the borrower to confirm they want to go ahead (intent to proceed), in the portal or on a call.",
@@ -194,7 +189,7 @@ const S: Record<string, string[]> = {
   "PR-02": [
     "Click Add title company and pick the title company from Vesta's list.",
     "Order the title commitment (preliminary report) with them, by their portal or email.",
-    "Click Done and put the title order number in the note.",
+    "Put in the date you ordered it on this task (it saves to Vesta as the title ordered date).",
   ],
   "PR-03": [
     "Click Add escrow company and pick it from Vesta's list.",
@@ -287,7 +282,6 @@ const S: Record<string, string[]> = {
   "PR-23": [
     "Only if the property is in a special flood hazard area.",
     "Send the Notice of Special Flood Hazards from Vesta Disclosures.",
-    "Click Do it: Check Vesta. The bot finds the delivery and closes the task.",
   ],
   "PR-24": [
     "Order the HOA certificate from the HOA or management company.",
@@ -372,7 +366,6 @@ const S: Record<string, string[]> = {
   "UW-06": ["Underwriter reviews comps, condition and value against the price.", "If value is low, ask for a reconsideration of value with better comps."],
   "UW-07": [
     "Send the appraisal copy to the borrower from Vesta (at least 3 business days before closing).",
-    "Click Do it: Check Vesta. The bot finds the delivery and closes the task.",
   ],
   "UW-08": ["Check whether the loan is a higher-priced mortgage (HPML) from the compliance report.", "If yes: set up escrows, and order a second appraisal for a flipped property."],
   "UW-09": ["Mark works out the fix with the borrower: amend the price, bring more cash, lower the loan, add MI or cut cash-out.", "Record the plan in your note."],
@@ -407,7 +400,6 @@ const S: Record<string, string[]> = {
   "CT-07": ["Build the Closing Disclosure in Vesta from the balanced fees.", "Check it against the last LE and the settlement agent's figures."],
   "CT-08": [
     "Send the CD from Vesta Disclosures so the borrower receives it 3+ business days before closing (6 if mailed).",
-    "Click Do it: Check Vesta. The bot finds the delivery and closes the task.",
   ],
   "CT-09": ["Ask the borrower to open and acknowledge the CD in their portal.", "Vesta records the receipt date, which starts the 3-day clock."],
   "CT-10": ["After any CD change, check if the APR moved out of tolerance, the product changed, or a prepayment penalty was added.", "If so, send a corrected CD and restart the 3-day wait."],
@@ -468,8 +460,8 @@ const STATE_TASKS: Record<string, string[]> = {
   "AL-02": ["Click Add closing agent and pick the attorney or title agent.", "Confirm where the title commitment comes from."],
   "AZ-01": ["Purchase: confirm the settlement agent has the Affidavit of Property Value to record with the deed."],
   "AZ-02": ["Send our escrow instructions to the escrow company.", "Get their acknowledgment."],
-  "CA-01": ["The California Fair Lending Notice goes in the initial package (DS-03).", "Click Ask the bot to check the sent package, or note when it went out."],
-  "CA-02": ["The credit score disclosure (Notice to Home Loan Applicant) goes out after credit is pulled, usually in the initial package.", "Click Ask the bot to check the sent package, or note when it went out."],
+  "CA-01": ["The California Fair Lending Notice goes in the initial package (DS-03).", "After the package goes out, click Done and note that it was in it."],
+  "CA-02": ["The credit score disclosure (Notice to Home Loan Applicant) goes out after credit is pulled, usually in the initial package.", "After the package goes out, click Done and note that it was in it."],
   "CA-03": ["Check the CFL license statement appears on the disclosures and loan documents."],
   "CA-04": ["If the loan was negotiated mainly in Spanish, Chinese, Tagalog, Vietnamese or Korean, give the borrower the translated terms summary."],
   "CA-05": ["Set interest to start no earlier than 1 day before recording.", "Check the per diem date on the CD."],
@@ -514,11 +506,10 @@ const STATE_TASKS: Record<string, string[]> = {
   "OR-01": ["Purchase in Washington County: work out the transfer tax."],
   "SD-01": ["Purchase: work out the transfer fee on the deed."],
   "SD-02": ["Order the abstract continuation if title needs it."],
-  "TX-01": ["The Texas mortgage banker disclosure and complaint notice go in the initial package.", "Click Ask the bot to check the sent package, or note when it went out."],
+  "TX-01": ["The Texas mortgage banker disclosure and complaint notice go in the initial package.", "After the package goes out, click Done and note that it was in it."],
   "TX-02": ["If this is a cash-out on a Texas homestead, set the product to a 50(a)(6) home equity loan in Vesta."],
   "TX-03": [
     "Send the 12-day home equity notice from Vesta.",
-    "Click Do it: Check Vesta. The bot finds the delivery and closes the task.",
     "Earliest closing is the 12th day after the later of application and the notice.",
   ],
   "TX-04": ["Work out CLTV including every lien. It must be 80% or less."],
@@ -567,12 +558,22 @@ export function signoffStep(id: string): string | null {
   return `Sign-off: ${who}. If that's you, Done signs off at the same time. Otherwise the task waits on them, with a Sign off button on the task.`;
 }
 
+/** How the task closes from its Vesta field, when it has one. */
+export function proofStep(id: string): string | null {
+  const f = PROOF[id];
+  if (!f) return null;
+  return f.writable
+    ? `Closes by itself when Vesta has "${f.label}". Fill it in on this task (it saves to Vesta) or in Vesta.`
+    : `Closes by itself when Vesta records "${f.label}".`;
+}
+
 /** Steps to complete this task, ending with how it gets marked done and who signs off. */
 export function stepsFor(id: string): string[] {
-  const base = S[id] ?? STATE_TASKS[id] ?? familySteps(id) ?? [];
+  const base = (S[id] ?? STATE_TASKS[id] ?? familySteps(id) ?? []).filter((x) => !/closes by itself|this task closes|task closes from|Vesta records the .* date and this task closes/i.test(x) || !PROOF[id]);
   const a = TASK_ACTIONS[id];
   const sign = signoffStep(id);
-  const steps = a?.selfCompletes ? base : base.length ? [...base, DONE_STEP] : [DONE_STEP];
+  const proof = proofStep(id);
+  const steps = proof ? [...base, proof] : a?.selfCompletes ? base : base.length ? [...base, DONE_STEP] : [DONE_STEP];
   return sign ? [...steps, sign] : steps;
 }
 

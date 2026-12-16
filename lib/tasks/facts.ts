@@ -6,6 +6,7 @@
  * Vesta field names come from Vesta's OpenAPI spec (pro-api SK.Pro.Integrations.LOS/Vesta).
  */
 
+import { readProof } from "./vesta-proof";
 import type { LoanType } from "./map";
 
 export type Occupancy = "primary" | "second_home" | "investment";
@@ -133,6 +134,8 @@ export type LoanFacts = {
   flags: Record<string, boolean | null>;
   /** Where each value came from, for display: "vesta", "pipeline", "derived" or a person's name. */
   from: Record<string, string>;
+  /** Tasks whose proof field is filled on the Vesta loan (vesta-proof.ts): task id → label and date. */
+  proof?: Record<string, { label: string; date: string }>;
 };
 
 export const emptyFacts = (): LoanFacts => ({ loanType: null, state: null, occupancy: null, county: null, dates: {}, projected: {}, flags: {}, from: {} });
@@ -193,6 +196,7 @@ export function occupancyFrom(v: unknown): Occupancy | null {
 /** Facts from a full Vesta loan (GET /loans/{id}). */
 export function factsFromVestaLoan(loan: Json): LoanFacts {
   const f = emptyFacts();
+  f.proof = readProof(loan);
   const prop = get(loan, "subjectProperty");
   const product = get(loan, "loanProduct");
   const borrowers = Array.isArray(loan.borrowers) ? (loan.borrowers as Json[]) : [];
