@@ -37,14 +37,14 @@ const chunks = <T,>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.len
 /** A copy older than this is not used; pages call Vesta instead. The sync runs every 30 minutes. */
 export const SYNC_FRESH_MS = 75 * 60_000;
 
-async function loadMeta(env: VestaEnv): Promise<SyncMeta | null> {
+export async function loadMeta(env: VestaEnv): Promise<SyncMeta | null> {
   if (!configured()) return null;
   const r = await getSupabaseAdmin().from("task_settings").select("value").eq("key", metaKey(env)).maybeSingle();
   const v = r.data?.value as SyncMeta | undefined;
   return v && typeof v.at === "string" && Array.isArray(v.ids) ? v : null;
 }
 
-async function saveMeta(env: VestaEnv, meta: SyncMeta): Promise<void> {
+export async function saveMeta(env: VestaEnv, meta: SyncMeta): Promise<void> {
   if (!configured()) return;
   await getSupabaseAdmin()
     .from("task_settings")
