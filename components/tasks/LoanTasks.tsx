@@ -10,6 +10,7 @@ import { BOT_BY_ID, GATE_LABEL, LOAN_TYPE_LABEL, ROLE_LABEL, SOURCE_BY_ID } from
 import type { StageProgress } from "@/lib/tasks/stages";
 import type { TaskEvent } from "@/lib/tasks/store";
 import { vestaActionFor } from "@/lib/tasks/vesta-actions";
+import { TASK_ACTIONS } from "@/lib/tasks/task-kinds";
 import {
   logNudge,
   markNotApplicable,
@@ -144,7 +145,7 @@ export function TaskDetail({ x, loanRef, events, canWrite, jump }: { x: Computed
         <Fact k="Proof of completion" v={t.output} />
         <Fact k="Owner" v={`${t.owner_bot_name} bot · supervised by ${BOT_BY_ID.get(t.owner_bot)?.human_supervisor ?? "—"}`} />
         <Fact k="Human" v={t.human_required === "none" ? "None needed" : `${t.human_required === "required" ? "Sign-off required" : "Reviews on exception"}${t.human_role ? `: ${ROLE_LABEL[t.human_role] ?? t.human_role}` : ""}${x.signoffsNeeded > 1 ? ` (${x.signoffsNeeded} different people)` : ""}`} />
-        <Fact k="Do it in Vesta" v={`${action.ui} · ${action.api}`} />
+        {TASK_ACTIONS[t.id] ? <Fact k="The button calls Vesta" v={TASK_ACTIONS[t.id].calls} /> : <Fact k="In Vesta" v={`${action.ui}. No API button for this one yet, so Done writes your note on the Vesta loan.`} />}
         {t.nudge !== "no" ? <Fact k="Follow-up" v={`${t.nudge === "yes" ? "Needed" : "Sometimes"}${t.nudge_detail ? `: ${t.nudge_detail}` : ""}${x.nudge ? ` · ${x.nudge.count} sent${x.nudge.last ? `, last ${fmtTime(x.nudge.last)}` : ""}${x.nudge.next ? `, next ${fmtTime(x.nudge.next)}` : ""}` : ""}`} /> : null}
         {x.nudge?.escalate ? <Fact k="Escalated" v={`To the MLO: ${x.nudge.why}`} /> : null}
         {x.evidence ? <Fact k="Evidence" v={`${DATE_LABELS[x.evidence.label as keyof typeof DATE_LABELS] ?? x.evidence.label}: ${fmt(x.evidence.date)} (${x.evidence.source})`} /> : x.row.evidence_ref ? <Fact k="Evidence" v={x.row.evidence_ref} /> : null}

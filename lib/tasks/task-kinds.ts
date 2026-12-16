@@ -8,7 +8,7 @@
  * don't need an AUS run, so a person decides per loan (Mark, 2026-12-16).
  */
 
-export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance";
+export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance" | "contact" | "disclosure";
 
 /** internal: stays in Vesta and the admin. borrower / credit / rate: needs a person's click every time. */
 export type Reach = "internal" | "borrower" | "credit" | "rate";
@@ -24,17 +24,42 @@ export type TaskAction = {
   perLoan?: boolean;
   /** A person can close it as "not needed for this product", with a note on the Vesta loan. */
   canSkip?: string;
+  /** The Vesta API call the task's button makes, shown on the task. */
+  calls: string;
+  /** kind "contact": the loan's contact type, and which types in Vesta's company list fit it. */
+  contact?: { type: string; label: string; from: string[] };
+  /** kind "disclosure": the UFF package names a person can pick, first is the default. */
+  packages?: string[];
 };
 
+const TITLE = ["TitleAgent", "ClosingAgent", "EscrowAgent"];
+const INSURANCE = ["InsuranceAgent", "PropertyAndCasualtyInsuranceCompany"];
+const contact = (type: string, label: string, from: string[]): TaskAction => ({
+  kind: "contact",
+  doIt: null,
+  reach: "internal",
+  calls: "POST /loans/{loanId}/file-contacts/from-global",
+  contact: { type, label, from },
+});
+
 export const TASK_ACTIONS: Record<string, TaskAction> = {
-  "SU-01": { kind: "application", doIt: null, reach: "internal" },
-  "SU-07": { kind: "application", doIt: null, reach: "internal" },
-  "SU-04": { kind: "econsent", doIt: null, reach: "borrower", selfCompletes: true },
-  "SU-06": { kind: "credit", doIt: null, reach: "credit", selfCompletes: true },
-  "SU-08": { kind: "aus", doIt: "Run DU", reach: "internal", selfCompletes: true, perLoan: true, canSkip: "Not needed for this product" },
-  "SU-09": { kind: "pricing", doIt: "Run pricing", reach: "rate" },
-  "DS-02": { kind: "compliance", doIt: "Run compliance test", reach: "internal" },
-  "CT-03": { kind: "compliance", doIt: "Run compliance test", reach: "internal" },
+  "SU-01": { kind: "application", doIt: null, reach: "internal", calls: "PATCH /loans/{loanId}, /borrowers/{id}, /subject-property" },
+  "SU-07": { kind: "application", doIt: null, reach: "internal", calls: "PATCH /loans/{loanId}, /borrowers/{id}, /subject-property" },
+  "SU-04": { kind: "econsent", doIt: null, reach: "borrower", selfCompletes: true, calls: "POST /loans/{loanId}/borrowers/{id}/econsent" },
+  "SU-06": { kind: "credit", doIt: null, reach: "credit", selfCompletes: true, calls: "POST /loans/{loanId}/credit (Factual Data)" },
+  "SU-08": { kind: "aus", doIt: "Run DU", reach: "internal", selfCompletes: true, perLoan: true, canSkip: "Not needed for this product", calls: "POST /loans/{loanId}/aus" },
+  "SU-09": { kind: "pricing", doIt: "Run pricing", reach: "rate", calls: "POST /loans/{loanId}/pricing/quote-scenarios (Optimal Blue)" },
+  "DS-02": { kind: "compliance", doIt: "Run compliance test", reach: "internal", calls: "PUT /loans/{loanId}/compliance/run" },
+  "CT-03": { kind: "compliance", doIt: "Run compliance test", reach: "internal", calls: "PUT /loans/{loanId}/compliance/run" },
+  "DS-03": { kind: "disclosure", doIt: null, reach: "borrower", packages: ["Predisclosure", "LoanEstimate"], calls: "POST /loans/{loanId}/disclosures/preview, then /disclosures/send (DocMagic)" },
+  "PR-02": contact("TitleAgent", "title company", TITLE),
+  "PR-03": contact("EscrowAgent", "escrow company", ["EscrowAgent", "ClosingAgent", "TitleAgent"]),
+  "AL-02": contact("ClosingAgent", "closing agent", TITLE),
+  "KY-03": contact("ClosingAgent", "closing agent", TITLE),
+  "VA-03": contact("ClosingAgent", "settlement agent", TITLE),
+  "PR-20": contact("HomeInsuranceAgent", "homeowners insurance agent", INSURANCE),
+  "CT-13": contact("HomeInsuranceAgent", "homeowners insurance agent", INSURANCE),
+  "PR-22": contact("FloodInsuranceAgent", "flood insurance agent", INSURANCE),
 };
 
 /** Tasks a bot may do on its own every time. Only internal work, and only where the bot can do the whole thing. */

@@ -158,20 +158,31 @@ export function employmentIncomeBody(borrowerId: string, employer: string, month
   };
 }
 
-export type JobKind = "aus" | "credit";
+export type JobKind = "aus" | "credit" | "disclosure-preview" | "disclosure-send";
+
+/** Where Vesta reports each kind of job: GET /loans/{loanId}/<path>/{jobId}. */
+export const JOB_PATH: Record<JobKind, string> = { aus: "aus", credit: "credit", "disclosure-preview": "disclosures/preview", "disclosure-send": "disclosures/send" };
+const JOB_NAME: Record<JobKind, string> = { aus: "AUS", credit: "Credit", "disclosure-preview": "The disclosure preview", "disclosure-send": "Sending the disclosures" };
+const JOB_DONE: Record<JobKind, string> = {
+  aus: "AUS finished. The findings are in Vesta, and the AUS task is marked done.",
+  credit: "Credit is in. Scores and liabilities are on the borrower in Vesta, and the credit task is marked done.",
+  "disclosure-preview": "The preview is ready. Open it and check it before you send.",
+  "disclosure-send": "DocMagic sent the disclosures to the borrower. The Loan Estimate task is marked done.",
+};
+const JOB_LOGIN: Record<JobKind, string> = { aus: "AUS", credit: "credit vendor", "disclosure-preview": "DocMagic", "disclosure-send": "DocMagic" };
 
 /** A Vesta job's state in plain words (AUS run or credit pull). Vesta's errors are passed through as they are. */
 export function jobText(kind: JobKind, job: unknown): { done: boolean; ok: boolean; text: string } {
   const j = isObj(job) ? job : {};
   const status = s(j.jobStatus);
   const errors = Array.isArray(j.errors) ? j.errors.map((e) => s(e)).filter(Boolean) : [];
-  const name = kind === "aus" ? "AUS" : "Credit";
-  if (status === "Completed") return { done: true, ok: true, text: kind === "aus" ? "AUS finished. The findings are in Vesta, and the AUS task is marked done." : "Credit is in. Scores and liabilities are on the borrower in Vesta, and the credit task is marked done." };
+  const name = JOB_NAME[kind];
+  if (status === "Completed") return { done: true, ok: true, text: JOB_DONE[kind] };
   if (status === "Failed") {
-    const why = errors.map((e) => (/not authenticated/i.test(e) ? `${e} (the ${kind === "aus" ? "AUS" : "credit vendor"} login for this Vesta user isn't set up)` : e));
+    const why = errors.map((e) => (/not authenticated|failed to authenticate/i.test(e) ? `${e} (the ${JOB_LOGIN[kind]} login for this Vesta user isn't set up)` : e));
     return { done: true, ok: false, text: `${name} failed: ${why.join(" · ") || "no reason given"}` };
   }
-  return { done: false, ok: true, text: `${name} is running…` };
+  return { done: false, ok: true, text: `${name} is still running…` };
 }
 
 /** Kept for the AUS tests and callers. */

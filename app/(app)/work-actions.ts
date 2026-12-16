@@ -11,7 +11,7 @@ import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import { getJson } from "@/lib/vesta/loan";
 import { vestaAsPerson } from "@/lib/vesta/person-write";
-import { AUS_ENGINES, creditPullBody, jobText, type JobKind, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
+import { AUS_ENGINES, creditPullBody, JOB_PATH, jobText, type JobKind, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
 import { stageMoveBot, stageRole } from "@/lib/tasks/stage-move";
 import { recordTask } from "@/lib/tasks/store";
 
@@ -201,13 +201,18 @@ export async function pullCredit(loanRef: string, pullType: "Hard" | "Soft", con
 export async function checkJob(loanRef: string, kind: JobKind, jobId: string): Promise<{ done: boolean; ok: boolean; text: string }> {
   const vestaId = vestaIdOf(loanRef);
   const person = await who();
-  if (!person || !vestaId || !/^[0-9a-f-]{36}$/i.test(jobId) || (kind !== "aus" && kind !== "credit")) return { done: true, ok: false, text: "Your session ended. Sign in again." };
+  if (!person || !vestaId || !/^[0-9a-f-]{36}$/i.test(jobId) || !(kind in JOB_PATH)) return { done: true, ok: false, text: "Your session ended. Sign in again." };
   const env = await currentVestaEnv();
   try {
-    const out = jobText(kind, await getJson(`/loans/${encodeURIComponent(vestaId)}/${kind}/${encodeURIComponent(jobId)}`, env));
-    if (out.done && out.ok) {
-      const task = kind === "credit" ? "SU-06" : "SU-08";
-      const evidence = kind === "credit" ? `Tri-merge credit pulled through Factual Data (job ${jobId.slice(0, 8)})` : `AUS finished (job ${jobId.slice(0, 8)}); findings in Vesta`;
+    const out = jobText(kind, await getJson(`/loans/${encodeURIComponent(vestaId)}/${JOB_PATH[kind]}/${encodeURIComponent(jobId)}`, env));
+    const closes: Partial<Record<JobKind, [string, string]>> = {
+      credit: ["SU-06", `Tri-merge credit pulled through Factual Data (job ${jobId.slice(0, 8)})`],
+      aus: ["SU-08", `AUS finished (job ${jobId.slice(0, 8)}); findings in Vesta`],
+      "disclosure-send": ["DS-03", `Disclosures sent to the borrower through DocMagic (job ${jobId.slice(0, 8)})`],
+    };
+    const close = closes[kind];
+    if (out.done && out.ok && close) {
+      const [task, evidence] = close;
       await recordTask(
         loanRef,
         task,

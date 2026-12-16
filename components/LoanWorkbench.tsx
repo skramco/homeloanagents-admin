@@ -11,8 +11,9 @@ import { finishStageForTestAction } from "@/app/(app)/task-actions";
 import { doTaskAction, doneWithNoteAction, setAlwaysAction, skipWithNoteAction } from "@/app/(app)/do-actions";
 import { runPricingAction } from "@/app/(app)/welcome-actions";
 import { FactsPanel, TaskDetail, TONE, StateDetails, type LoanTasksProps } from "./tasks/LoanTasks";
-import { Application, AusBox, CreditBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
+import { Application, AusBox, ContactBox, CreditBox, DisclosureBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
 import { WelcomeCard } from "./WelcomeBoard";
+import { WriteIt } from "./WriteIt";
 
 type Msg = { ok: boolean; text: string } | null;
 type Res = { ok: true; note?: string } | { ok: false; error: string } | { ok: boolean; message: string };
@@ -181,7 +182,7 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
     else if (a.kind === "pricing") run(() => runPricingAction(p.loanRef), onOpen);
     else onOpen();
   };
-  const doLabel = a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : "Open") : null;
+  const doLabel = a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : a.kind === "contact" ? `Add ${a.contact?.label ?? "company"}` : a.kind === "disclosure" ? "Preview and send" : "Open") : null;
   return (
     <div id={`task-${t.id}`} className={`task ${open ? "open" : ""}`}>
       <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "10px 16px" }}>
@@ -210,7 +211,8 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
       </div>
       {noting && !cleared ? (
         <div className="btn-row" style={{ alignItems: "center", padding: "0 16px 10px" }}>
-          <input className="input" style={{ flex: "1 1 360px" }} autoFocus placeholder={`What did you do or check? Proof: ${t.output}`} value={what} onChange={(e) => setWhat(e.target.value)} />
+          <textarea className="input" rows={2} style={{ flex: "1 1 360px" }} autoFocus placeholder={`What did you do or check? Proof: ${t.output}`} value={what} onChange={(e) => setWhat(e.target.value)} />
+          <WriteIt loanRef={p.loanRef} about={{ templateId: t.id }} text={what} onText={setWhat} />
           <button type="button" className="btn primary" disabled={pending || !what.trim()} onClick={() => run(() => doneWithNoteAction(p.loanRef, t.id, what), () => { setNoting(false); setWhat(""); })}>Save note in Vesta and close</button>
           <span className="small muted">Goes on the Vesta loan as a note. The task closes only if Vesta saves it.</span>
         </div>
@@ -251,6 +253,11 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump }: { x: ComputedTask; p: L
     if (a.kind === "econsent") body = <EconsentBox d={d} />;
     if (a.kind === "credit") body = <CreditBox d={d} />;
     if (a.kind === "aus") body = <AusBox d={d} autoStart={ausGo} />;
+    if (a.kind === "contact" && a.contact) body = <ContactBox loanRef={p.loanRef} templateId={x.t.id} label={a.contact.label} />;
+    if (a.kind === "disclosure" && a.packages) {
+      const wait = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
+      body = wait.length ? <span className="small muted">Disclosures unlock once {wait.join(", ")} {wait.length > 1 ? "are" : "is"} done (fees and the compliance test come first).</span> : <DisclosureBox loanRef={p.loanRef} templateId={x.t.id} packages={a.packages} />;
+    }
     if (a.kind === "pricing") body = pricing ? <WelcomeCard row={pricing} isMark={p.isMark} /> : <span className="small muted">Pricing works once the loan is in Vesta with the borrower&apos;s details.</span>;
   }
   return (
@@ -278,3 +285,4 @@ function TestShortcut({ p, stage }: { p: LoanTasksProps; stage: number }) {
     </div>
   );
 }
+
