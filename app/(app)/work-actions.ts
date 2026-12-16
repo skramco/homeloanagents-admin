@@ -12,7 +12,7 @@ import { currentVestaEnv } from "@/lib/vesta/config";
 import { getJson } from "@/lib/vesta/loan";
 import { vestaAsPerson } from "@/lib/vesta/person-write";
 import { AUS_ENGINES, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
-import { stageMoveBot } from "@/lib/tasks/stage-move";
+import { stageMoveBot, stageRole } from "@/lib/tasks/stage-move";
 import { recordTask } from "@/lib/tasks/store";
 
 export type WorkResult = { ok: true; note: string } | { ok: false; error: string };
@@ -76,16 +76,68 @@ export async function addIncome(loanRef: string, employer: string, monthly: stri
   return r.ok ? refresh(loanRef, `Added ${name}, $${amount.toLocaleString("en-US")} a month.`) : { ok: false, error: r.error };
 }
 
-/** Moves the loan to another Vesta stage now (a person's own move, so no bot plan). */
-export async function moveStageNow(loanRef: string, to: string): Promise<WorkResult> {
+export type Assignee = { id: string; name: string };
+export type StageAssignees = { ok: true; role: string | null; current: Assignee | null; people: Assignee[] } | { ok: false; error: string };
+
+type VestaUser = { id?: string; fullName?: string; firstName?: string; lastName?: string; userStatus?: string; roles?: unknown[] };
+const userName = (u: VestaUser) => u.fullName || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.id || "Unknown";
+
+async function roleId(role: string, env: Awaited<ReturnType<typeof currentVestaEnv>>): Promise<string | null> {
+  const roles = (await getJson("/admin-config/roles", env)) as { id?: string; name?: string }[];
+  return (Array.isArray(roles) ? roles : []).find((r) => r.name === role)?.id ?? null;
+}
+
+/** Who can be the primary assignee for the role a stage needs (Processor for Processing, and so on). */
+export async function loadStageAssignees(loanRef: string, stage: string): Promise<StageAssignees> {
+  const role = stageRole(stage);
+  if (!role) return { ok: true, role: null, current: null, people: [] };
+  const person = await who();
+  const vestaId = vestaIdOf(loanRef);
+  if (!person || !vestaId) return { ok: false, error: "Your session ended. Sign in again." };
+  const env = await currentVestaEnv();
+  try {
+    const [users, assigned, rid] = await Promise.all([
+      getJson("/users?pageSize=200", env) as Promise<VestaUser[]>,
+      getJson(`/loans/${encodeURIComponent(vestaId)}/assigned-users`, env) as Promise<{ primaryRoleAssignees?: { roleId?: string; roleName?: string; userId?: string }[] }>,
+      roleId(role, env),
+    ]);
+    const all = Array.isArray(users) ? users : [];
+    const people = all
+      .filter((u) => u.id && u.userStatus !== "Deactivated" && (u.roles ?? []).some((r) => (typeof r === "string" ? r : (r as { name?: string })?.name) === role))
+      .map((u) => ({ id: u.id!, name: userName(u) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const cur = (assigned?.primaryRoleAssignees ?? []).find((a) => a.roleId === rid || a.roleName === role);
+    const current = cur?.userId ? { id: cur.userId, name: userName(all.find((u) => u.id === cur.userId) ?? { id: cur.userId }) } : null;
+    return { ok: true, role, current, people };
+  } catch (e) {
+    return { ok: false, error: `Couldn't read Vesta users: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/**
+ * Moves the loan to another Vesta stage now (a person's own move, so no bot plan). Stages that
+ * need a role (Processing needs a Processor) first make the chosen person its primary assignee.
+ */
+export async function moveStageNow(loanRef: string, to: string, assigneeId?: string): Promise<WorkResult> {
   const s = await setup(loanRef);
   if ("error" in s) return { ok: false, error: s.error! };
   const stage = to.trim();
   if (!stage || !stageMoveBot(stage)) return { ok: false, error: "Canceling, withdrawing or declining a loan is done in Vesta, with its adverse-action steps." };
   const listed = Array.isArray(s.loan.loanStages) ? (s.loan.loanStages as { templateName?: string }[]).map((x) => x.templateName) : [];
   if (listed.length && !listed.includes(stage)) return { ok: false, error: `Vesta doesn't list a ${stage} stage for this loan.` };
+  const role = stageRole(stage);
+  let assigned = "";
+  if (role && assigneeId) {
+    if (!/^[0-9a-f-]{36}$/i.test(assigneeId)) return { ok: false, error: `Pick the ${role}.` };
+    const rid = await roleId(role, s.env).catch(() => null);
+    if (!rid) return { ok: false, error: `Vesta has no ${role} role.` };
+    const a = await vestaAsPerson({ person: s.person, env: s.env, loanRef, method: "POST", path: `/loans/${encodeURIComponent(s.vestaId)}/assigned-users`, body: { userId: assigneeId, primaryAssigneeRoleIds: [rid] }, what: `assign ${role}` });
+    if (!a.ok) return { ok: false, error: `Couldn't assign the ${role}: ${a.error}` };
+    assigned = ` with the ${role} assigned`;
+  }
   const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, method: "PUT", path: `/loans/${encodeURIComponent(s.vestaId)}/loan-stage`, body: { loanStageTemplateName: stage }, what: `move stage to ${stage}` });
-  return r.ok ? refresh(loanRef, `Moved to ${stage} in Vesta.`) : { ok: false, error: r.error };
+  if (!r.ok) return { ok: false, error: role && !assigneeId ? `${r.error} ${stage} needs a ${role}: pick one and try again.` : r.error };
+  return refresh(loanRef, `Moved to ${stage} in Vesta${assigned}.`);
 }
 
 /** Records the borrower's E-SIGN consent in Vesta and marks SU-04 done. */

@@ -52,3 +52,13 @@ export function currentStageName(vLoan: Record<string, unknown> | null, saved: s
 export function canRunStageTest(person: string | null | undefined, env: string): boolean {
   return Boolean(person && env === "beta" && (NA_APPROVERS as string[]).includes(person));
 }
+
+/**
+ * Vesta role a stage needs a primary assignee in before a loan can move into it (UFF production
+ * stages, Mark 2026-11-29; Vesta answers 400 otherwise). Keyed by stage name, lowercase.
+ */
+const STAGE_ROLE: Record<string, string> = { processing: "Processor", "quality control": "QC Reviewer", funding: "Post Closer" };
+
+export function stageRole(stageName: string): string | null {
+  return STAGE_ROLE[stageName.trim().toLowerCase()] ?? null;
+}
