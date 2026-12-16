@@ -16,7 +16,7 @@ import { loadBotSettings } from "./tasks/store";
 import { draftsForContexts, contextsFor, type Json } from "./drafts";
 import { saveDrafts, loadStoredDrafts } from "./draft-store";
 import { fetchQuotes, waitForJob, type Quote } from "./pricing";
-import { estimateDti, fromVesta, loadWelcome, unitsToFill, missingFields, saveWelcome, type Applied, type Answers, type WelcomeState } from "./welcome-state";
+import { HLA_LEAD_SOURCE, pricingLeadSource, estimateDti, fromVesta, loadWelcome, unitsToFill, missingFields, saveWelcome, type Applied, type Answers, type WelcomeState } from "./welcome-state";
 import { detailsDraftId, summaryDraftId, welcomeDraftId } from "./welcome";
 
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -126,6 +126,19 @@ export async function saveAnswersToVesta(env: VestaEnv, vestaId: string, person:
   return { ok: true, message: `Saved ${done.join(" and ")} to Vesta.` };
 }
 
+/**
+ * Pricing in Vesta can clear or change loanProduct.pricingLeadSource. Puts it back and checks it stuck.
+ * Returns null when it's right, or a message for the person when it couldn't be fixed.
+ */
+export async function keepLeadSource(env: VestaEnv, vestaId: string, want: string, write: (body: Json) => Promise<{ ok: boolean; error?: string }>): Promise<string | null> {
+  const now = pricingLeadSource(await liveLoan(env, vestaId).catch(() => ({}) as Json));
+  if (now === want) return null;
+  const w = await write({ loanProduct: { pricingLeadSource: want } });
+  if (!w.ok) return `Vesta changed the pricing lead source to ${now ?? "blank"} and putting back "${want}" failed: ${w.error}. Set it in Vesta or the loan drops off the pipeline.`;
+  const again = pricingLeadSource(await liveLoan(env, vestaId).catch(() => ({}) as Json));
+  return again === want ? null : `The pricing lead source is ${again ?? "blank"}, not "${want}". Set it in Vesta or the loan drops off the pipeline.`;
+}
+
 /** Runs pricing with the borrower's answers. Reads only: the loan's product doesn't change. */
 export async function runPricing(env: VestaEnv, vestaId: string, person: string): Promise<{ ok: boolean; message: string }> {
   const [vLoan, states, b] = await Promise.all([liveLoan(env, vestaId), loadWelcome(env, [vestaId]), bot(PRICING_BOT)]);
@@ -140,6 +153,8 @@ export async function runPricing(env: VestaEnv, vestaId: string, person: string)
   if (!creditScore) return { ok: false, message: "Pricing needs a credit score (or the borrower's estimate)." };
   if (!dti) return { ok: false, message: "Pricing needs the borrower's income to estimate DTI." };
   const run = await fetchQuotes(env, vestaId, { creditScore, dti, occupancy: v.occupancy ?? a.occupancy ?? null }, vestaUserFor(b, env)?.id ?? null);
+  const lead = b ? await keepLeadSource(env, vestaId, pricingLeadSource(vLoan) ?? HLA_LEAD_SOURCE(), (body) => vestaAsBot({ bot: b, loanRef: `v-${vestaId}`, templateId: "SU-09", method: "PATCH", path: `/loans/${encodeURIComponent(vestaId)}`, body, env })) : null;
+  if (lead) return { ok: false, message: lead };
   const err = await saveWelcome(env, vestaId, { quotes: { ...run, by: person } }, person);
   if (run.error) return { ok: false, message: `Pricing failed: ${run.error}` };
   if (!run.best) return { ok: false, message: `No eligible program near par.${run.reasons.length ? ` Most common reason: ${run.reasons[0]}.` : ""}` };
@@ -163,12 +178,21 @@ export async function applyQuote(env: VestaEnv, loan: Loan, quoteId: string, per
     return { ok: false, message: error };
   };
 
+  // Selecting a quote can wipe the pricing lead source, and the HLA pipeline view filters on it.
+  const keepSource = pricingLeadSource(await liveLoan(env, vestaId).catch(() => ({}) as Json)) ?? HLA_LEAD_SOURCE();
+  const putBack = (body: Json) => vestaAsBot({ bot: pricingBot, loanRef: loan.id, templateId: "SU-09", method: "PATCH", path: `/loans/${id}`, body, env });
+
   // 1. Select the quote (applies program, rate and price to the loan).
   const sel = await vestaAsBot({ bot: pricingBot, loanRef: loan.id, templateId: "SU-09", method: "POST", path: `/loans/${id}/pricing/select-quote`, body: { quoteId }, env });
   if (!sel.ok) return fail(`Selecting the program failed: ${sel.error}`);
   const user = vestaUserFor(pricingBot, env)!;
   const selJob = await waitForJob(`/loans/${id}/pricing/select-quote/${encodeURIComponent(String(sel.data))}`, env, { "x-userId": user.id });
-  if (selJob.status !== "Completed") return fail(`Selecting the program ${selJob.status}: ${selJob.errors.join("; ") || "no detail"}`);
+  if (selJob.status !== "Completed") {
+    const lead = await keepLeadSource(env, vestaId, keepSource, putBack);
+    return fail(`Selecting the program ${selJob.status}: ${selJob.errors.join("; ") || "no detail"}${lead ? ` ${lead}` : ""}`);
+  }
+  // Put it back right away, before anything else reads the loan.
+  await keepLeadSource(env, vestaId, keepSource, putBack);
 
   // 2. Pull closing costs (title, recording, transfer taxes) with Vesta's suggested options.
   const feeBot = disclosureBot ?? pricingBot;
@@ -196,6 +220,9 @@ export async function applyQuote(env: VestaEnv, loan: Loan, quoteId: string, per
     feesError = `Pulling fees failed: ${e instanceof Error ? e.message : String(e)}`;
   }
 
+  // Fees run after the select; check the lead source once more.
+  const leadProblem = await keepLeadSource(env, vestaId, keepSource, putBack);
+
   // 3. Read the totals back.
   const [after, costs] = await Promise.all([liveLoan(env, vestaId).catch(() => ({}) as Json), getJson(`/loans/${id}/closing-costs`, env).catch(() => [])]);
   const lines = (Array.isArray(costs) ? (costs as Json[]) : [])
@@ -212,6 +239,7 @@ export async function applyQuote(env: VestaEnv, loan: Loan, quoteId: string, per
   };
   const err = await saveWelcome(env, vestaId, { applied }, person);
   await redraft(env, loan).catch(() => undefined);
+  if (leadProblem) return { ok: false, message: `Program applied, but: ${leadProblem}` };
   if (err) return { ok: true, message: `Applied in Vesta, but couldn't save here: ${err}` };
   return { ok: true, message: feesError ? `Program applied. ${feesError}` : "Program applied and closing costs pulled. The summary email is in the Inbox for your OK." };
 }

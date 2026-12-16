@@ -165,3 +165,12 @@ export function detailsLink(env: VestaEnv, vestaId: string): string | null {
   const base = (process.env.BORROWER_LINK_BASE || process.env.URL || "https://admin.homeloanagents.com").replace(/\/+$/, "");
   return t ? `${base}/finish/${t}` : null;
 }
+
+/** The pricing lead source the HLA pipeline view filters on. A loan without it drops off Mark's pipeline. */
+export const HLA_LEAD_SOURCE = () => process.env.PRICING_LEAD_SOURCE?.trim() || "homeloanagents";
+
+export const pricingLeadSource = (vLoan: Record<string, unknown>): string | null => {
+  const p = vLoan.loanProduct;
+  const v = p && typeof p === "object" ? (p as Record<string, unknown>).pricingLeadSource : null;
+  return typeof v === "string" && v.trim() ? v : null;
+};
