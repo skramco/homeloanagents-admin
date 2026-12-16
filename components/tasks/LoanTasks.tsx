@@ -64,6 +64,8 @@ export type LoanTasksProps = {
   /** Mark or Lorinn (Mark only on PROD). */
   canSetAlways: boolean;
   isMark: boolean;
+  /** Who is looking at the page (for sign-off buttons). */
+  viewer: string;
   env: string;
   /** The loan's program name, for notes like "AUS not needed for this product". */
   program: string | null;

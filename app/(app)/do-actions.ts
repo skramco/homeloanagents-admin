@@ -14,7 +14,11 @@ import { getJson } from "@/lib/vesta/loan";
 import { draftNote, type NoteFacts } from "@/lib/note-draft";
 import { autoBlocker, botDoTask, setAuto } from "@/lib/tasks/auto";
 import { applyOverrides, emptyFacts } from "@/lib/tasks/facts";
-import { buildChecklist, completionBlocker, signoffRoles } from "@/lib/tasks/engine";
+import { buildChecklist, completionBlocker, signoffRoles, signoffRule } from "@/lib/tasks/engine";
+import { OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
+import { ROLE_LABEL } from "@/lib/tasks/map";
+import { recordTaskEvent } from "@/lib/tasks/store";
+import type { TaskTemplate } from "@/lib/tasks/map";
 import { TEMPLATE_BY_ID } from "@/lib/tasks/map";
 import { recordTask } from "@/lib/tasks/store";
 import { NA_APPROVERS } from "@/lib/tasks/people";
@@ -121,18 +125,25 @@ export async function doneWithNoteAction(loanRef: string, templateId: string, wh
   if (!x) return { ok: false, error: "This task isn't on this loan's checklist." };
   const blocker = completionBlocker(x);
   if (blocker) return { ok: false, error: blocker };
-  const note = await postNote(me, loanRef, `Done: ${t.task}\n${what.trim()}`, { templateId });
+  // When the person finishing it is also the one who signs off (Mark as MLO on SU-03), Done signs off too.
+  const signAs = x.needsSignoff && !x.signedOff ? signRoleFor(me, t, x.row.signoffs) : null;
+  const note = await postNote(me, loanRef, `Done: ${t.task}\n${what.trim()}${signAs ? `\nSigned off as ${ROLE_LABEL[signAs] ?? signAs}.` : ""}`, { templateId });
   if (!note.ok) return { ok: false, error: `Vesta didn't save the note, so the task stays open: ${note.error}` };
   const evidence = `Vesta note${note.id ? ` ${note.id.slice(0, 8)}` : ""}: ${what.trim()}`.slice(0, 500);
+  const at = new Date().toISOString();
+  const signoffs = signAs ? [...x.row.signoffs, { by: me, role: signAs, at, name: null, note: "Signed off with Done" }] : null;
   const err = await recordTask(
     loanRef,
     templateId,
-    { manual_status: "done", completed_at: new Date().toISOString(), completed_by: me, completed_by_kind: "person", completed_via: "vesta_api", acting_vesta_user: null, evidence_ref: evidence, reopened_reason: null },
-    { kind: "status", actor: me, detail: { to: "done", evidence, done_by: "person", via: "vesta_api", vesta_note: note.id } },
+    { manual_status: "done", completed_at: at, completed_by: me, completed_by_kind: "person", completed_via: "vesta_api", acting_vesta_user: null, evidence_ref: evidence, reopened_reason: null, ...(signoffs ? { human_signoffs: signoffs, human_signoff_by: me, human_signoff_at: at } : {}) } as never,
+    { kind: "status", actor: me, detail: { to: "done", evidence, done_by: "person", via: "vesta_api", vesta_note: note.id, ...(signAs ? { signed_off_as: signAs } : {}) } },
   );
+  if (!err && signAs) await recordTaskEvent(loanRef, templateId, { kind: "signoff", actor: me, detail: { role: signAs, name: null, note: "Signed off with Done" } });
   revalidatePath(`/loans/${loanRef}`);
   if (err) return { ok: false, error: `The note is on the Vesta loan, but the task couldn't be closed here: ${err}` };
-  return { ok: true, note: x.needsSignoff ? `Note saved in Vesta. It still needs sign-off from: ${signoffRoles(t).join(" or ")}.` : "Note saved in Vesta and the task is done." };
+  const left = signoffRule(t).needed - (x.row.signoffs.length + (signAs ? 1 : 0));
+  if (x.needsSignoff && !x.signedOff && left > 0) return { ok: true, note: `Note saved in Vesta. Now waiting on sign-off from ${signerNames(t)}.` };
+  return { ok: true, note: signAs ? `Note saved in Vesta, signed off as ${ROLE_LABEL[signAs] ?? signAs}, and the task is done.` : "Note saved in Vesta and the task is done." };
 }
 
 /** "Not needed for this product" (e.g. AUS on a product without one): a note on the Vesta loan, then the task is not applicable. */
@@ -385,3 +396,11 @@ export async function botCheckAction(loanRef: string, templateId: string): Promi
   if (!loan) return { ok: false, error: "The Vesta loan couldn't be read." };
   return { ok: true, check: await botCheck(t, { loan, documents, notes, conditions, contacts, disclosures }) };
 }
+
+/** The role this person can sign off as on this task (not outside roles, which need the outside signer's name), or null. */
+function signRoleFor(person: string, t: TaskTemplate, signoffs: { by: string }[]): string | null {
+  if (signoffs.some((s) => s.by === person)) return null;
+  return signoffRoles(t).find((r) => !OUTSIDE_ROLES.has(r) && (ROLE_PEOPLE[r] as string[] | undefined)?.includes(person)) ?? null;
+}
+
+const signerNames = (t: TaskTemplate) => signoffRoles(t).map((r) => `${ROLE_LABEL[r] ?? r}${ROLE_PEOPLE[r]?.length ? ` (${ROLE_PEOPLE[r].join(" or ")})` : ""}`).join(" or ");

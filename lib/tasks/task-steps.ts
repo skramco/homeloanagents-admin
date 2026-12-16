@@ -10,6 +10,8 @@
  */
 
 import { TASK_ACTIONS } from "./task-kinds";
+import { ROLE_LABEL, TEMPLATE_BY_ID } from "./map";
+import { OUTSIDE_ROLES, ROLE_PEOPLE } from "./people";
 
 const S: Record<string, string[]> = {
   // ── Setup ──
@@ -25,7 +27,6 @@ const S: Record<string, string[]> = {
   "SU-03": [
     "Look up the MLO (Mark, NMLS 1192984) on NMLS Consumer Access and confirm an active license in the property state.",
     "Confirm the MLO and company NMLS IDs are on the Vesta loan.",
-    "Compliance signs off below.",
   ],
   "SU-04": [
     "Ask the borrower to accept eConsent in their portal, or get verbal consent on a call.",
@@ -236,7 +237,6 @@ const S: Record<string, string[]> = {
   "PR-11": [
     "Collect 2 years of personal and business tax returns, and a YTD P&L if the AUS asks.",
     "Complete Fannie Form 1084 cash flow analysis and upload it.",
-    "Underwriter signs off below.",
   ],
   "PR-12": [
     "Click Order asset check and pick AccountChek or Truv (the borrower connects their bank).",
@@ -296,7 +296,6 @@ const S: Record<string, string[]> = {
   "PR-25": [
     "Order the condo questionnaire, master policy, HO-6 and budget.",
     "Review the project against Fannie B4-2 (or check it's already approved).",
-    "Underwriter signs off below.",
   ],
   "PR-26": [
     "Order a payoff statement from each servicer, good past the projected funding date.",
@@ -361,8 +360,8 @@ const S: Record<string, string[]> = {
   ],
 
   // ── Underwriting ──
-  "UW-01": ["Underwriter reviews credit, capacity, collateral and capital against the AUS findings.", "Underwriter records the review in Vesta and signs off below."],
-  "UW-02": ["Underwriter documents the Ability-to-Repay factors and the QM status (safe harbor or rebuttable).", "Save the ATR/QM record to the Vesta loan; Compliance signs off below."],
+  "UW-01": ["Underwriter reviews credit, capacity, collateral and capital against the AUS findings.", "Underwriter records the review in Vesta."],
+  "UW-02": ["Underwriter documents the Ability-to-Repay factors and the QM status (safe harbor or rebuttable).", "Save the ATR/QM record to the Vesta loan."],
   "UW-03": ["Open the fraud report and work through each alert.", "Clear each one with a document or a note, and upload the cleared report."],
   "UW-04": ["Underwriter makes the decision in Vesta (a bot never does).", "Prior-to-docs and prior-to-funding conditions are added in Vesta. This task closes from the decision date."],
   "UW-05": [
@@ -370,13 +369,13 @@ const S: Record<string, string[]> = {
     "Read the SSR and CU messages and save the SSR to Vesta.",
     "Vesta records the received date and this task closes.",
   ],
-  "UW-06": ["Underwriter reviews comps, condition and value against the price.", "If value is low, ask for a reconsideration of value with better comps. Underwriter signs off below."],
+  "UW-06": ["Underwriter reviews comps, condition and value against the price.", "If value is low, ask for a reconsideration of value with better comps."],
   "UW-07": [
     "Send the appraisal copy to the borrower from Vesta (at least 3 business days before closing).",
     "Click Do it: Check Vesta. The bot finds the delivery and closes the task.",
   ],
   "UW-08": ["Check whether the loan is a higher-priced mortgage (HPML) from the compliance report.", "If yes: set up escrows, and order a second appraisal for a flipped property."],
-  "UW-09": ["Mark works out the fix with the borrower: amend the price, bring more cash, lower the loan, add MI or cut cash-out.", "Record the plan in your note; Mark signs off below."],
+  "UW-09": ["Mark works out the fix with the borrower: amend the price, bring more cash, lower the loan, add MI or cut cash-out.", "Record the plan in your note."],
   "UW-10": ["Work out LTV and CLTV from the appraised value.", "Check they're within the max (Fannie 80% for 1-unit primary cash-out) and reserves are covered if DTI is over 45%."],
   "UW-11": [
     "Only when LTV is over 80%.",
@@ -395,7 +394,7 @@ const S: Record<string, string[]> = {
   "CN-07": ["Work title's requirements list: statement of information, judgment payoffs, prior lien releases.", "Get the updated commitment showing them cleared."],
   "CN-08": ["Compare the lock expiration with the projected funding date.", "If it won't cover it, Mark requests an extension in Vesta Pricing."],
   "CN-09": ["Submit the cleared conditions to the underwriter in Vesta.", "Track turn time and chase if it's past the target."],
-  "CN-10": ["Underwriter reviews and clears each prior-to-docs condition in Vesta.", "Underwriter signs off below."],
+  "CN-10": ["Underwriter reviews and clears each prior-to-docs condition in Vesta."],
   "CN-11": ["Run DU with the final terms and figures.", "Check the findings still say approve/eligible and upload them."],
 
   // ── Closing ──
@@ -426,19 +425,19 @@ const S: Record<string, string[]> = {
   "CL-02": ["Primary residence refi only: include a Notice of Right to Cancel for each person with a rescission right.", "Check the dates on the notice."],
   "CL-03": ["Send the closing instructions to the settlement agent: requirements, title policy, disbursement conditions.", "Get their acknowledgment."],
   "CL-04": ["Include the first payment letter in the package: first payment date, amount, servicer.", "Check it matches the note and CD."],
-  "CL-05": ["Borrowers sign with the notary. Everyone on title signs the security instrument.", "Settlement agent returns the signed package. Closer signs off below."],
+  "CL-05": ["Borrowers sign with the notary. Everyone on title signs the security instrument.", "Settlement agent returns the signed package."],
   "CL-06": ["Check the occupancy affidavit, homeowner declaration and other affidavits are in the package and signed."],
   "CL-07": ["Confirm with the settlement agent that the buyer's funds arrived.", "Get the receipt and upload it."],
   "CL-08": ["Purchase: confirm the seller signed the deed.", "Settlement agent prepares it for recording."],
   "CL-09": ["Go page by page through the signed package: signatures, dates, initials, notary stamp, no missing pages.", "Send back anything that needs fixing before funding."],
   "CL-10": ["Count 3 business days after signing (Sundays and federal holidays excluded).", "Put the rescission end date in Vesta. Don't fund before it passes."],
-  "CL-11": ["If the borrower cancels: stop funding right away.", "Return all fees and release the lien within 20 days. Mark signs off below."],
+  "CL-11": ["If the borrower cancels: stop funding right away.", "Return all fees and release the lien within 20 days."],
 
   // ── Funding ──
-  "FN-01": ["Clear each prior-to-funding condition: signed docs, VVOE, payoffs, insurance, title date-down.", "Funder signs off below."],
+  "FN-01": ["Clear each prior-to-funding condition: signed docs, VVOE, payoffs, insurance, title date-down."],
   "FN-02": ["Purchase: fund at signing, or the next day where escrow practice needs it.", "Vesta records the funded date and this task closes."],
   "FN-03": ["Primary refi: fund the day after rescission ends. Second home or investment can fund at signing.", "Vesta records the funded date and this task closes."],
-  "FN-04": ["Request the wire for the funding amount.", "A second person checks it against the verified wire instructions, then it's released. Both sign off below."],
+  "FN-04": ["Request the wire for the funding amount.", "A second, different person checks it against the verified wire instructions before it's released."],
   "FN-05": ["Confirm with the settlement agent that they disbursed: seller proceeds, payoffs, cash to borrower, fees.", "Get the disbursement ledger."],
   "FN-06": ["Confirm the settlement agent sent each payoff.", "Get confirmation each servicer received it."],
   "FN-07": ["Confirm each creditor listed on the CD was paid.", "Upload the payment confirmations."],
@@ -484,7 +483,7 @@ const STATE_TASKS: Record<string, string[]> = {
   "FL-01": ["If the property is homestead, plan for the non-owner spouse to sign the mortgage."],
   "FL-02": ["Work out doc stamps on the note, intangible tax on the mortgage, and deed doc stamps on a purchase.", "Put them in the LE and CD fees."],
   "FL-03": ["For older homes, get the 4-point and wind mitigation inspections.", "Confirm the policy includes wind coverage."],
-  "FL-04": ["Condo: confirm the milestone inspection and structural integrity reserve study status. Underwriter signs off."],
+  "FL-04": ["Condo: confirm the milestone inspection and structural integrity reserve study status."],
   "FL-05": ["Purchase: order a survey so title can remove the survey exception."],
   "FL-06": ["Use Florida's promulgated title premium in the LE fees."],
   "IL-01": ["If the property is in Cook, Kane, Peoria or Will county, enter the loan in the APLD database."],
@@ -505,7 +504,7 @@ const STATE_TASKS: Record<string, string[]> = {
   "MA-04": ["Purchase: put the deed excise stamps (seller) on the CD."],
   "MA-05": ["Offer the borrower the declaration of homestead to record at closing. Note what they chose."],
   "NV-01": ["Purchase: work out the real property transfer tax."],
-  "NV-02": ["Document ability to repay under Nevada law (the same file as federal ATR). Compliance signs off."],
+  "NV-02": ["Document ability to repay under Nevada law (the same file as federal ATR)."],
   "NJ-01": ["Purchase: track the 3-business-day attorney review. Order the appraisal only after it ends."],
   "NJ-02": ["Run the NJ HOSA high-cost test (in the compliance report)."],
   "NJ-03": ["Purchase: confirm the seller's realty transfer fee and the graduated fee over $1M."],
@@ -522,7 +521,7 @@ const STATE_TASKS: Record<string, string[]> = {
     "Click Do it: Check Vesta. The bot finds the delivery and closes the task.",
     "Earliest closing is the 12th day after the later of application and the notice.",
   ],
-  "TX-04": ["Work out CLTV including every lien. It must be 80% or less. Underwriter signs off."],
+  "TX-04": ["Work out CLTV including every lien. It must be 80% or less."],
   "TX-05": ["Add up fees that count toward the 2% cap (appraisal, survey and base title premium don't count).", "Check they're 2% or less of the loan."],
   "TX-06": ["Confirm no other 50(a)(6) loan closed on the home in the last 12 months (title report)."],
   "TX-07": ["Send the final itemized fees at least 1 business day before closing."],
@@ -552,18 +551,29 @@ function familySteps(id: string): string[] | null {
   const st = STATE_NAME[m[1]] ?? m[1];
   if (m[2] === "DOC") return [`In the closing package (DocMagic), check the security instrument is the ${st} Fannie/Freddie uniform form with the right riders.`, "Where it's a deed of trust, check the trustee is named.", "Fix it before the package goes to the settlement agent."];
   if (m[2] === "CP") return [`${st} is a community or marital property state: at setup, ask if the borrower is married.`, "If the spouse isn't on the loan, plan for them to sign the security instrument (and anything title needs).", "Tell the settlement agent who signs."];
-  return ["Dry funding: when the signed package comes back, review it before funding.", "Then wire to escrow for recording. Watch the lock and per diem until it funds.", "Funder signs off below."];
+  return ["Dry funding: when the signed package comes back, review it before funding.", "Then wire to escrow for recording. Watch the lock and per diem until it funds."];
 }
 
 /** The last step for a task with no button of its own: how Done works. */
 export const DONE_STEP = "Click Done and say what you did (Write it drafts the note). It's saved as a note on the Vesta loan and the task closes.";
 
-/** Steps to complete this task, ending with how it gets marked done. */
+/** Who signs off, when the task needs it: "Sign-off: MLO (Mark)...". */
+export function signoffStep(id: string): string | null {
+  const t = TEMPLATE_BY_ID.get(id);
+  if (!t || t.human_required !== "required" || !t.human_role) return null;
+  const roles = t.human_role.split("_or_").filter(Boolean);
+  const who = roles.map((r) => `${ROLE_LABEL[r] ?? r}${OUTSIDE_ROLES.has(r) ? ` (recorded by ${(ROLE_PEOPLE[r] ?? []).join(" or ")})` : ROLE_PEOPLE[r]?.length ? ` (${ROLE_PEOPLE[r].join(" or ")})` : ""}`).join(" or ");
+  if (id === "FN-04") return `Sign-off: two different people, ${who}. Each clicks Sign off on the task.`;
+  return `Sign-off: ${who}. If that's you, Done signs off at the same time. Otherwise the task waits on them, with a Sign off button on the task.`;
+}
+
+/** Steps to complete this task, ending with how it gets marked done and who signs off. */
 export function stepsFor(id: string): string[] {
   const base = S[id] ?? STATE_TASKS[id] ?? familySteps(id) ?? [];
   const a = TASK_ACTIONS[id];
-  if (a?.selfCompletes) return base;
-  return base.length ? [...base, DONE_STEP] : [DONE_STEP];
+  const sign = signoffStep(id);
+  const steps = a?.selfCompletes ? base : base.length ? [...base, DONE_STEP] : [DONE_STEP];
+  return sign ? [...steps, sign] : steps;
 }
 
 /** Ids with written steps, for the coverage test. */
