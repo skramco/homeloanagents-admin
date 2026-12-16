@@ -100,7 +100,7 @@ export async function saveAnswersToVesta(env: VestaEnv, vestaId: string, person:
   const a = states.get(vestaId.toLowerCase())?.answers ?? {};
   const have = fromVesta(vLoan);
   const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
-  if (!b) return { ok: false, message: "The Intake bot isn't set up yet (Bots page)." };
+  if (!b) return { ok: false, message: "The Intake bot isn't set up yet (Settings, Bots)." };
   const loanRef = `v-${vestaId}`;
   const calls: { method: "PATCH"; path: string; body: Json; what: string }[] = [];
   if (a.citizenship && !have.citizenship && typeof borrower?.id === "string")
@@ -170,7 +170,7 @@ export async function applyQuote(env: VestaEnv, loan: Loan, quoteId: string, per
   if (!run || !quote) return { ok: false, message: "That quote isn't from the latest pricing run. Run pricing again." };
   if (Date.now() - new Date(run.at).getTime() > 4 * 3600_000) return { ok: false, message: "This pricing is more than 4 hours old. Run pricing again first." };
   const [pricingBot, disclosureBot] = await Promise.all([bot(PRICING_BOT), bot("disclosure")]);
-  if (!pricingBot) return { ok: false, message: "The Lock & Pricing bot isn't set up yet (Bots page)." };
+  if (!pricingBot) return { ok: false, message: "The Lock & Pricing bot isn't set up yet (Settings, Bots)." };
   const id = encodeURIComponent(vestaId);
   const fail = async (error: string) => {
     const applied: Applied = { by: person, at: new Date().toISOString(), quote, ok: false, error, fees: null };

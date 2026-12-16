@@ -36,7 +36,7 @@ const VIEWS: { id: ViewId; label: string; test: (r: PipelineRow, me: string) => 
   { id: "closing", label: "Closing in 10 days", test: (r) => r.aging?.closeDays !== null && r.aging?.closeDays !== undefined && r.aging.closeDays >= 0 && r.aging.closeDays <= 10 },
   { id: "locks", label: "Locks expiring in 5 days", test: (r) => r.aging?.lockDays !== null && r.aging?.lockDays !== undefined && r.aging.lockDays >= 0 && r.aging.lockDays <= 5 },
   { id: "borrower", label: "Borrower quiet 3+ days", test: (r) => r.aging?.waiting.who === "Borrower" && (r.aging.waiting.days ?? 0) >= 3 },
-  { id: "leads", label: "Voice-agent leads", test: isLead },
+  { id: "leads", label: "Leads", test: isLead },
 ];
 
 type Saved = { name: string; view: ViewId; stage: number | null; q: string };
@@ -243,7 +243,7 @@ export function PipelineView({ rows, trackingNote, owners }: { rows: PipelineRow
           {shown.length === 0 ? <div style={{ padding: "24px 16px" }} className="muted">No loans match this view.</div> : null}
         </div>
       </div>
-      <span className="small muted">Showing {shown.length} of {base.length} in this view. Voice-agent leads list below the loans, newest first; <Link href="/leads">archive or delete leads</Link>. Days are business days. Dates are internal targets computed from Vesta, never promises to the borrower.</span>
+      <span className="small muted">Showing {shown.length} of {base.length} in this view. Voice-agent leads show the Lead tag; open one to archive it. Days are business days. Dates are internal targets computed from Vesta, never promises to the borrower.</span>
     </div>
   );
 }

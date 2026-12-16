@@ -45,7 +45,7 @@ function QuoteLine({ q, best }: { q: Quote; best?: boolean }) {
   );
 }
 
-function Card({ row, isMark }: { row: WelcomeRow; isMark: boolean }) {
+export function WelcomeCard({ row, isMark }: { row: WelcomeRow; isMark: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<WelcomeResult | null>(null);
@@ -147,16 +147,5 @@ function Card({ row, isMark }: { row: WelcomeRow; isMark: boolean }) {
 
       {msg ? <div className={msg.ok ? "banner" : "banner warn"}>{msg.message}</div> : null}
     </section>
-  );
-}
-
-export function WelcomeBoard({ rows, isMark, env }: { rows: WelcomeRow[]; isMark: boolean; env: string }) {
-  if (!rows.length) return <div className="card ghost">No new applications in Origination on {env.toUpperCase()}.</div>;
-  return (
-    <div className="stack" style={{ gap: 12 }}>
-      {rows.map((r) => (
-        <Card key={r.loan.id} row={r} isMark={isMark} />
-      ))}
-    </div>
   );
 }

@@ -160,7 +160,7 @@ export async function approveBatch(drafts: Draft[], sampleIds: string[]): Promis
   const types = Array.from(new Set(drafts.map((d) => d.taskType)));
   const ladder = await loadLadder();
   const off = types.filter((t) => levelOf(ladder, msgKey(t)) !== "batch");
-  if (off.length) return { ok: false, error: `${off.join(", ")} is on one-by-one review. Mark can move it up on the Bots page once its score qualifies.` };
+  if (off.length) return { ok: false, error: `${off.join(", ")} is on one-by-one review. Mark can move it up in Settings, Bots once its score qualifies.` };
   if (supabaseConfigured()) {
     const { data, error } = await getSupabaseAdmin().from("outbound_messages").select("id, outcome").in("id", sampleIds);
     if (error) return { ok: false, error: `Couldn't check the sample: ${error.message}` };

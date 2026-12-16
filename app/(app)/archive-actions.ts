@@ -64,6 +64,6 @@ export async function changeArchive(kind: ArchiveKind, action: ArchiveAction, it
     const log = await db.from("archive_log").insert(rows.map((r) => ({ kind, item_id: r.item_id, action: LOGGED_AS[action], label: r.label, done_by: session.name, done_at: now })));
     if (log.error) console.warn(`archive_log not written: ${log.error.message}`);
   }
-  revalidatePath(kind === "lead" ? "/leads" : "/inbox");
+  revalidatePath(kind === "lead" ? "/loans" : "/inbox");
   return { ok: true, changed: rows.length, skipped: ids.length - rows.length };
 }

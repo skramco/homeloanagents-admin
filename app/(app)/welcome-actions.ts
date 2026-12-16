@@ -22,7 +22,7 @@ async function guard<T extends WelcomeResult>(loanRef: string, fn: (person: stri
   if (!id) return { ok: false, message: "Not a Vesta loan." };
   try {
     const r = await fn(person, id);
-    revalidatePath("/welcome");
+    revalidatePath("/loans", "layout");
     return r;
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : String(e) };

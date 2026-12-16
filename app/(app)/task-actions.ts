@@ -44,7 +44,6 @@ async function current(loanRef: string) {
 const done = (loanRef: string, r: string | null, note?: string): ActionResult => {
   if (r) return { ok: false, error: r };
   revalidatePath(`/loans/${loanRef}`);
-  revalidatePath("/tasks");
   return { ok: true, note };
 };
 
@@ -191,7 +190,7 @@ export async function seedTaskMapAction(): Promise<ActionResult> {
   const me = await who();
   if (!me) return { ok: false, error: "Your session ended. Sign in again." };
   const r = await seedTaskMap(me);
-  revalidatePath("/tasks/map");
+  revalidatePath("/settings/tasks");
   return r.ok ? { ok: true, note: r.message } : { ok: false, error: r.message };
 }
 
@@ -219,7 +218,7 @@ export async function saveBotAction(id: string, patch: Pick<BotSettings, "enable
     ...(patch.vesta_prod_user_id !== undefined ? { vesta_prod_user_id: prodUser, vesta_prod_user_name: patch.vesta_prod_user_name?.trim() || null } : {}),
   };
   const r = await saveBotSettings(id, fields, me);
-  revalidatePath("/bots");
+  revalidatePath("/settings/bots");
   return r ? { ok: false, error: r } : { ok: true };
 }
 
@@ -233,7 +232,7 @@ export async function saveTaskSettingsAction(s: TaskSettings): Promise<ActionRes
   if (!(s.maxNudges >= 1 && s.maxNudges <= 10)) return { ok: false, error: "Escalate after 1 to 10 follow-ups." };
   if (!(s.riskBusinessDays >= 0 && s.riskBusinessDays <= 10)) return { ok: false, error: "At-risk window must be 0 to 10 business days." };
   const r = await saveSettings({ ...s, calendar: { openDays: days, holidayRule: s.calendar.holidayRule } }, me);
-  revalidatePath("/tasks/map");
+  revalidatePath("/settings/tasks");
   return r ? { ok: false, error: r } : { ok: true };
 }
 
@@ -330,7 +329,7 @@ export async function decidePlansAction(ids: string[]): Promise<ActionResult> {
   if (rows.error) return { ok: false, error: rows.error.message };
   const ladder = await loadLadder();
   const off = ((rows.data ?? []) as Pick<BotPlan, "bot" | "template_id">[]).filter((p) => levelOf(ladder, planKey(p.bot, p.template_id)) !== "batch");
-  if (off.length) return { ok: false, error: "This kind of plan is on one-by-one review. Mark can move it up on the Bots page once its score qualifies." };
+  if (off.length) return { ok: false, error: "This kind of plan is on one-by-one review. Mark can move it up in Settings, Bots once its score qualifies." };
   let ran = 0;
   const errors: string[] = [];
   for (const id of ids) {
@@ -375,6 +374,6 @@ export async function setLadderAction(key: string, to: Level): Promise<ActionRes
     if (!q.ok) return { ok: false, error: q.why };
   } else if (me !== "Mark" && me !== "Lorinn") return { ok: false, error: "Only Mark or Lorinn can change the ladder." };
   const err = await setLevel(key, to, me, to === "batch" ? "Moved up: score cleared the bar" : "Moved back by hand");
-  revalidatePath("/bots");
+  revalidatePath("/settings/bots");
   return err ? { ok: false, error: err } : { ok: true, note: to === "batch" ? "Moved to batch review." : "Back to one by one." };
 }

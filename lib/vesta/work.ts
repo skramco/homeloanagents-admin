@@ -166,7 +166,7 @@ export function jobText(kind: JobKind, job: unknown): { done: boolean; ok: boole
   const status = s(j.jobStatus);
   const errors = Array.isArray(j.errors) ? j.errors.map((e) => s(e)).filter(Boolean) : [];
   const name = kind === "aus" ? "AUS" : "Credit";
-  if (status === "Completed") return { done: true, ok: true, text: kind === "aus" ? "AUS finished. Read the findings in Vesta, then mark SU-08 done." : "Credit is in. Scores and liabilities are on the borrower in Vesta; SU-06 is marked done." };
+  if (status === "Completed") return { done: true, ok: true, text: kind === "aus" ? "AUS finished. The findings are in Vesta, and the AUS task is marked done." : "Credit is in. Scores and liabilities are on the borrower in Vesta, and the credit task is marked done." };
   if (status === "Failed") {
     const why = errors.map((e) => (/not authenticated/i.test(e) ? `${e} (the ${kind === "aus" ? "AUS" : "credit vendor"} login for this Vesta user isn't set up)` : e));
     return { done: true, ok: false, text: `${name} failed: ${why.join(" · ") || "no reason given"}` };

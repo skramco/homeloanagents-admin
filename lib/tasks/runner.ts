@@ -1,7 +1,7 @@
 /**
  * The bot runner: turns each loan's checklist into the messages its bots would send today.
  *
- * A bot does work only when it's switched on (Bots page) and not set to "off". Every message is
+ * A bot does work only when it's switched on (Settings, Bots) and not set to "off". Every message is
  * a draft that a person approves in the Inbox. Grok rewrites a draft only when a person asks
  * ("Write with Grok"), never on a page load. When a draft is sent, its tasks count as nudged.
  *
