@@ -7,6 +7,10 @@ import { checklistForLoan } from "./service";
 import { stageProgress } from "./stages";
 import { vestaLoanUrl } from "./vesta-actions";
 import { canRunStageTest, currentStageName, stageMoveOptions } from "./stage-move";
+import { autoBlocker, loadAuto } from "./auto";
+import { loadBotSettings } from "./store";
+import { ALWAYS_TASKS, autoOn } from "./task-kinds";
+import { NA_APPROVERS } from "./people";
 
 export function stateCard(code: string | null): StateCard | null {
   if (!code) return null;
@@ -29,7 +33,8 @@ export function stateCard(code: string | null): StateCard | null {
 }
 
 export async function loanTasksProps(loan: Loan, vLoan: Record<string, unknown> | null, env: string, actor: string): Promise<LoanTasksProps> {
-  const r = await checklistForLoan(loan, vLoan, { env, actor });
+  const [r, auto, bots] = await Promise.all([checklistForLoan(loan, vLoan, { env, actor }), loadAuto().catch(() => ({})), loadBotSettings().catch(() => new Map())]);
+  const venv = env === "prod" ? "prod" : "beta";
   const c = r.checklist;
   // Live from Vesta first: the loan page reads Vesta anyway, and the saved copy can be 30 minutes old.
   const vestaStage = currentStageName(vLoan, loan.vestaStage);
@@ -54,5 +59,10 @@ export async function loanTasksProps(loan: Loan, vLoan: Record<string, unknown> 
     vestaUrl: vestaLoanUrl(env, vestaId),
     stageOptions: vestaId ? stageMoveOptions(vLoan, vestaStage) : [],
     canTest: canRunStageTest(actor, env),
+    always: ALWAYS_TASKS.filter((id) => autoOn(auto, env, id)),
+    alwaysBlocked: Object.fromEntries(ALWAYS_TASKS.map((id) => [id, autoBlocker(id, bots, venv)])),
+    canSetAlways: venv === "prod" ? actor === "Mark" : (NA_APPROVERS as string[]).includes(actor),
+    isMark: actor === "Mark",
+    env: venv,
   };
 }

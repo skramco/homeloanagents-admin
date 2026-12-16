@@ -1,0 +1,268 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import type { ComputedTask } from "@/lib/tasks/engine";
+import { CLEARED, STATUS_LABEL, dueText } from "@/lib/tasks/engine";
+import { phaseOwner } from "@/lib/tasks/stages";
+import { ALWAYS_RULE, TASK_ACTIONS, canAlways } from "@/lib/tasks/task-kinds";
+import type { WelcomeRow } from "@/lib/welcome-run";
+import { markTaskDone, finishStageForTestAction } from "@/app/(app)/task-actions";
+import { doTaskAction, setAlwaysAction } from "@/app/(app)/do-actions";
+import { runPricingAction } from "@/app/(app)/welcome-actions";
+import { FactsPanel, TaskDetail, TONE, StateDetails, type LoanTasksProps } from "./tasks/LoanTasks";
+import { Application, AusBox, CreditBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
+import { WelcomeCard } from "./WelcomeBoard";
+
+type Msg = { ok: boolean; text: string } | null;
+type Res = { ok: true; note?: string } | { ok: false; error: string } | { ok: boolean; message: string };
+
+const fmt = (iso: string | null | undefined) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "");
+
+/** Open tasks a person can act on first, then the rest; soonest due first within each. */
+const RANK: Record<string, number> = { needs_human: 0, ready: 1, in_progress: 2, waiting_on_borrower: 3, waiting_on_third_party: 3, not_started: 4, blocked: 5 };
+const order = (a: ComputedTask, b: ComputedTask) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9) || (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999");
+
+function useRun() {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<Msg>(null);
+  const run = (fn: () => Promise<Res>, after?: () => void) =>
+    start(async () => {
+      const r = await fn();
+      const ok = r.ok;
+      const text = "message" in r ? r.message : r.ok ? ("note" in r && r.note) || "Done." : (r as { error: string }).error;
+      setMsg({ ok, text });
+      if (ok) after?.();
+      router.refresh();
+    });
+  return { pending, msg, run, setMsg };
+}
+
+const Note = ({ m }: { m: Msg }) => (m ? <span className="small" style={{ color: m.ok ? "var(--emerald-800)" : "#A3261B" }}>{m.text}</span> : null);
+
+/**
+ * The loan page: what's next, this stage's tasks in order, and moving the loan on. Each task has
+ * "Do it" (a bot or this page does it now), "I did it", and "Always" where a bot may do it every time.
+ */
+export function LoanWorkbench({ p, work, pricing }: { p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null }) {
+  const owner = phaseOwner();
+  const current = p.currentStage >= 0 ? p.currentStage : 0;
+  const [view, setView] = useState(current);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [ausGo, setAusGo] = useState<number | undefined>(undefined);
+  const inStage = p.tasks.filter((x) => owner.get(x.t.phase) === view && x.status !== "not_applicable");
+  const open = inStage.filter((x) => !CLEARED.includes(x.status)).sort(order);
+  const done = inStage.filter((x) => CLEARED.includes(x.status));
+  const next = view === current ? open.find((x) => x.status === "needs_human" || x.status === "ready") ?? open[0] ?? null : null;
+  const stageName = p.stages[view]?.stage.name ?? "This stage";
+  const nextStage = p.stages.slice(current + 1).find((s) => p.stageOptions.some((o) => o.toLowerCase() === s.stage.name.toLowerCase()))?.stage.name ?? p.stageOptions[0];
+  const toggle = (id: string) => setOpenId(openId === id ? null : id);
+  const bad = p.alerts.filter((a) => a.tone === "attention");
+  // Open tasks left behind in stages the loan already passed.
+  const behind = p.stages.slice(0, current).map((st, i) => ({ st, i, n: p.tasks.filter((x) => owner.get(x.t.phase) === i && x.status !== "not_applicable" && !CLEARED.includes(x.status)).length })).filter((b) => b.n > 0);
+
+  const line = (x: ComputedTask) => (
+    <TaskLine
+      key={x.t.id}
+      x={x}
+      p={p}
+      open={openId === x.t.id}
+      onToggle={() => toggle(x.t.id)}
+      onOpen={() => setOpenId(x.t.id)}
+      onAus={() => {
+        setOpenId(x.t.id);
+        setAusGo(Date.now());
+      }}
+    >
+      {openId === x.t.id ? <TaskPanel x={x} p={p} work={work} pricing={pricing} ausGo={ausGo} jump={(id) => { setOpenId(id); setTimeout(() => document.getElementById(`task-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }} /> : null}
+    </TaskLine>
+  );
+
+  return (
+    <div className="stack">
+      {p.offPath ? <div className="banner warn">This loan is {p.offPath} in Vesta. Only adverse action, HMDA and record-keeping tasks still matter.</div> : null}
+      {!p.saved ? <div className="banner warn">Tasks can&apos;t be saved right now: {p.savedWhy}</div> : null}
+      {bad.map((a) => <div key={a.text} className="banner bad">{a.text}</div>)}
+
+      {behind.length && view === current ? (
+        <div className="banner warn">
+          Still open from earlier stages:{" "}
+          {behind.map((b, k) => (
+            <span key={b.st.stage.name}>{k ? ", " : ""}<button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => { setView(b.i); setOpenId(null); }}>{b.n} in {b.st.stage.name}</button></span>
+          ))}
+        </div>
+      ) : null}
+
+      <section className="card" style={{ gap: 10, borderColor: "var(--emerald-700)" }}>
+        <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+          <h2>Next step</h2>
+          <span className="small muted">In {p.stages[current]?.stage.name ?? p.vestaStageName ?? "Vesta"} · {p.stages[current] ? `${p.stages[current].done} of ${p.stages[current].total} done` : ""}{p.vestaUrl ? <> · <a href={p.vestaUrl} target="_blank" rel="noreferrer">Open in Vesta</a></> : null}</span>
+        </div>
+        {view !== current ? (
+          <span className="muted">You&apos;re looking at {stageName}. <button type="button" className="btn link" onClick={() => setView(current)}>Back to {p.stages[current]?.stage.name}</button></span>
+        ) : next ? (
+          <div style={{ border: "1px solid var(--line)", borderRadius: 8 }}>{line(next)}</div>
+        ) : (
+          <span>Everything in {stageName} is done.{nextStage ? ` Move the loan to ${nextStage} below.` : ""}</span>
+        )}
+      </section>
+
+      <section className="card" style={{ gap: 0, padding: 0 }}>
+        <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "center", padding: "12px 16px", borderBottom: "1px solid var(--line)" }}>
+          <h2 style={{ margin: 0 }}>{stageName} tasks <span className="small muted" style={{ fontWeight: 400 }}>· {open.length} open · {done.length} done</span></h2>
+          <select className="input" style={{ flex: "0 1 220px", minHeight: 36 }} value={view} onChange={(e) => { setView(Number(e.target.value)); setOpenId(null); }} aria-label="Show tasks for stage">
+            {p.stages.map((s, i) => (
+              <option key={s.stage.name} value={i}>{i === current ? "Now: " : ""}{s.stage.name} ({s.done}/{s.total})</option>
+            ))}
+          </select>
+        </div>
+        {open.filter((x) => x.t.id !== next?.t.id).map(line)}
+        {!open.length ? <div className="small muted" style={{ padding: "12px 16px" }}>No open tasks in {stageName}.</div> : null}
+        {done.length ? (
+          <details>
+            <summary className="small" style={{ cursor: "pointer", padding: "10px 16px", fontWeight: 600 }}>Done ({done.length})</summary>
+            {done.map(line)}
+          </details>
+        ) : null}
+      </section>
+
+      {work && view === current ? <Stage data={work.data} stageName={work.stageName} stageOptions={work.stageOptions} next={nextStage} /> : null}
+
+      {work ? (
+        <details className="card">
+          <summary style={{ cursor: "pointer", fontWeight: 600 }}>Borrower, property, loan and income</summary>
+          <div className="stack" style={{ marginTop: 12 }}>
+            <Application d={work.data} />
+            {SCOPES.map((s) => <Section key={s.scope} scope={s.scope} title={s.title} d={work.data} />)}
+            <Income d={work.data} />
+          </div>
+        </details>
+      ) : null}
+
+      <details className="card">
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Loan facts the tasks depend on{p.toConfirm.length ? ` (${p.toConfirm.length} to confirm)` : ""}</summary>
+        <div className="stack" style={{ marginTop: 12 }}>
+          <FactsPanel loanRef={p.loanRef} facts={p.facts} toConfirm={p.toConfirm} />
+          {p.state ? <StateDetails s={p.state} /> : null}
+          {p.keyDates.length ? (
+            <div className="keydates">
+              {p.keyDates.map((k) => (
+                <div key={k.key} className={`keydate ${k.tone}`} title={k.basis}>
+                  <span className="small muted">{k.label}</span>
+                  <strong>{fmt(k.date) || "—"}</strong>
+                  <span className="keydate-basis">{k.basis}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </details>
+
+      {p.canTest ? <TestShortcut p={p} stage={view} /> : null}
+    </div>
+  );
+}
+
+function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: ComputedTask; p: LoanTasksProps; open: boolean; onToggle: () => void; onOpen: () => void; onAus: () => void; children: React.ReactNode }) {
+  const t = x.t;
+  const a = TASK_ACTIONS[t.id];
+  const { pending, msg, run } = useRun();
+  const cleared = CLEARED.includes(x.status);
+  const blockers = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
+  const blocked = blockers.length > 0;
+  const always = p.always.includes(t.id);
+  const doIt = () => {
+    if (!a) return;
+    if (a.kind === "compliance") run(() => doTaskAction(p.loanRef, t.id));
+    else if (a.kind === "aus") onAus();
+    else if (a.kind === "pricing") run(() => runPricingAction(p.loanRef), onOpen);
+    else onOpen();
+  };
+  const doLabel = a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : "Open") : null;
+  return (
+    <div id={`task-${t.id}`} className={`task ${open ? "open" : ""}`}>
+      <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "10px 16px" }}>
+        <span><span className={`pill ${TONE[x.status]}`}>{always && !cleared ? "Bot does it" : STATUS_LABEL[x.status]}</span></span>
+        <button type="button" onClick={onToggle} aria-expanded={open} style={{ background: "none", border: 0, padding: 0, textAlign: "left", font: "inherit", color: "var(--text)", cursor: "pointer", minWidth: 0 }}>
+          <span style={{ fontWeight: 600 }}>{t.task}</span>
+          <span className="small muted" style={{ display: "block" }}>
+            {blocked && !cleared ? `Waiting on ${blockers.join(", ")} · ` : ""}
+            {cleared ? (x.completedAt ? `Done ${fmt(x.completedAt)}` : STATUS_LABEL[x.status]) : <span className={x.late ? "late-text" : x.atRisk ? "risk-text" : ""}>{dueText(x)}{x.dueDate ? ` (${fmt(x.dueDate)})` : ""}</span>}
+            {x.needsSignoff && !x.signedOff && !cleared ? " · needs sign-off" : ""}
+            <span className="mono task-id" style={{ marginLeft: 6 }}>{t.id}</span>
+          </span>
+        </button>
+        <span className="btn-row" style={{ gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+          {!cleared && doLabel ? (
+            <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
+          ) : null}
+          {!cleared ? (
+            <button type="button" className="btn" disabled={pending || blocked} title={blocked ? `Waiting on ${blockers.join(", ")}` : "You did this yourself"} onClick={() => run(() => markTaskDone(p.loanRef, t.id, "Marked done on the loan page", "vesta_ui"))}>I did it</button>
+          ) : null}
+          {canAlways(t.id) ? <AlwaysSwitch id={t.id} p={p} on={always} /> : null}
+        </span>
+      </div>
+      {msg ? <div style={{ padding: "0 16px 8px" }}><Note m={msg} /></div> : null}
+      {children}
+    </div>
+  );
+}
+
+function AlwaysSwitch({ id, p, on }: { id: string; p: LoanTasksProps; on: boolean }) {
+  const { pending, msg, run } = useRun();
+  const why = !p.canSetAlways ? "Only Mark or Lorinn can switch this." : !on ? p.alwaysBlocked[id] : null;
+  return (
+    <span className="cell-col" style={{ alignItems: "flex-end", gap: 2 }}>
+      <label className="small" title={why ?? ALWAYS_RULE} style={{ display: "flex", alignItems: "center", gap: 6, cursor: p.canSetAlways ? "pointer" : "default", whiteSpace: "nowrap" }}>
+        <input type="checkbox" checked={on} disabled={pending || !p.canSetAlways} onChange={(e) => run(() => setAlwaysAction(id, e.target.checked))} />
+        Always
+      </label>
+      {msg && !msg.ok ? <Note m={msg} /> : null}
+    </span>
+  );
+}
+
+/** What opens under a task: only what it needs, then the details and the less common options. */
+function TaskPanel({ x, p, work, pricing, ausGo, jump }: { x: ComputedTask; p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null; ausGo?: number; jump: (id: string) => void }) {
+  const a = TASK_ACTIONS[x.t.id];
+  const d = work?.data;
+  let body: React.ReactNode = null;
+  if (a && d) {
+    if (a.kind === "application") body = (
+      <div className="stack">
+        <Application d={d} />
+        {SCOPES.map((s) => <Section key={s.scope} scope={s.scope} title={s.title} d={d} />)}
+        <Income d={d} />
+      </div>
+    );
+    if (a.kind === "econsent") body = <EconsentBox d={d} />;
+    if (a.kind === "credit") body = <CreditBox d={d} />;
+    if (a.kind === "aus") body = <AusBox d={d} autoStart={ausGo} />;
+    if (a.kind === "pricing") body = pricing ? <WelcomeCard row={pricing} isMark={p.isMark} /> : <span className="small muted">Pricing works once the loan is in Vesta with the borrower&apos;s details.</span>;
+  }
+  return (
+    <div className="task-detail">
+      {body}
+      {x.t.output ? <span className="small"><span className="muted">Done means:</span> {x.t.output}</span> : null}
+      {canAlways(x.t.id) ? <span className="small muted">{ALWAYS_RULE}</span> : null}
+      <details>
+        <summary className="small" style={{ cursor: "pointer" }}>Details, sign-off and other options</summary>
+        <TaskDetail x={x} loanRef={p.loanRef} events={p.events.filter((e) => e.template_id === x.t.id)} canWrite={p.saved} jump={jump} />
+      </details>
+    </div>
+  );
+}
+
+function TestShortcut({ p, stage }: { p: LoanTasksProps; stage: number }) {
+  const { pending, msg, run } = useRun();
+  const st = p.stages[stage];
+  if (!st || st.total <= st.done) return null;
+  return (
+    <div className="btn-row small" style={{ alignItems: "center" }}>
+      <span className="pill attention">BETA test</span>
+      <button type="button" className="btn link" disabled={pending} onClick={() => run(() => finishStageForTestAction(p.loanRef, stage))}>Mark all {st.total - st.done} open {st.stage.name} tasks done</button>
+      <Note m={msg} />
+    </div>
+  );
+}

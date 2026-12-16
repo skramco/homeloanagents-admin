@@ -205,12 +205,14 @@ export async function checkJob(loanRef: string, kind: JobKind, jobId: string): P
   const env = await currentVestaEnv();
   try {
     const out = jobText(kind, await getJson(`/loans/${encodeURIComponent(vestaId)}/${kind}/${encodeURIComponent(jobId)}`, env));
-    if (out.done && out.ok && kind === "credit") {
+    if (out.done && out.ok) {
+      const task = kind === "credit" ? "SU-06" : "SU-08";
+      const evidence = kind === "credit" ? `Tri-merge credit pulled through Factual Data (job ${jobId.slice(0, 8)})` : `AUS finished (job ${jobId.slice(0, 8)}); findings in Vesta`;
       await recordTask(
         loanRef,
-        "SU-06",
-        { manual_status: "done", completed_at: new Date().toISOString(), completed_by: person, completed_by_kind: "person", completed_via: "vesta_api", acting_vesta_user: null, evidence_ref: `Tri-merge credit pulled through Factual Data (job ${jobId.slice(0, 8)})`, reopened_reason: null },
-        { kind: "status", actor: person, detail: { to: "done", done_by: "person", via: "vesta_api", from: "work tab", job: jobId } },
+        task,
+        { manual_status: "done", completed_at: new Date().toISOString(), completed_by: person, completed_by_kind: "person", completed_via: "vesta_api", acting_vesta_user: null, evidence_ref: evidence, reopened_reason: null },
+        { kind: "status", actor: person, detail: { to: "done", done_by: "person", via: "vesta_api", from: "loan page", job: jobId } },
       );
     }
     if (out.done) revalidatePath(`/loans/${loanRef}`);

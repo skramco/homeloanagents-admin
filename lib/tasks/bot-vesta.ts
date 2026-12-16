@@ -38,7 +38,7 @@ export function vestaUserFor(bot: BotUsers | undefined, env: VestaEnv): { id: st
 export function botCallBlocker(bot: (Pick<BotSettings, "enabled" | "autonomy"> & BotUsers) | undefined, method: string, path: string, env: VestaEnv): string | null {
   if (!bot?.enabled) return "The bot is switched off.";
   if (bot.autonomy !== "act" && bot.autonomy !== "act_with_review") return "The bot is set to draft only, so it doesn't change anything in Vesta.";
-  if (!vestaUserFor(bot, env)) return `The bot has no ${env.toUpperCase()} Vesta user to act as. Set one on the Bots page.`;
+  if (!vestaUserFor(bot, env)) return `The bot has no ${env.toUpperCase()} Vesta user to act as. Set one in Settings, Bots.`;
   if (method.toUpperCase() !== "GET") for (const d of DENIED) if (d.re.test(path)) return d.why;
   return null;
 }

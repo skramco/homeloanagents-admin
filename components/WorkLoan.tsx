@@ -3,11 +3,13 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type WorkData } from "@/lib/vesta/work";
-import { addIncome, checkJob, loadStageAssignees, pullCredit, moveStageNow, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
+import { addIncome, checkJob, loadStageAssignees, pullCredit, moveStageNow, type JobStart, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
 
-const SCOPES: { scope: FieldScope; title: string }[] = [
+/** Pieces of the loan page that write straight to Vesta. Each opens from the task that needs it. */
+
+export const SCOPES: { scope: FieldScope; title: string }[] = [
   { scope: "borrower", title: "Borrower" },
   { scope: "property", title: "Property" },
   { scope: "loan", title: "Loan" },
@@ -31,24 +33,7 @@ function useAct() {
 
 const Msg = ({ m }: { m: { ok: boolean; text: string } | null }) => (m ? <span className="small" style={{ color: m.ok ? "var(--emerald-800)" : "#A3261B" }}>{m.text}</span> : null);
 
-/** The loan page tab where a person updates the loan in Vesta without leaving the admin. */
-export function WorkLoan(p: WorkLoanProps) {
-  return (
-    <div className="stack">
-      <div className={p.env === "prod" ? "banner warn" : "banner"}>
-        Changes here save straight to the Vesta loan ({p.env.toUpperCase()}) and are logged under your name.
-        {p.vestaUrl ? <> <a href={p.vestaUrl} target="_blank" rel="noreferrer">Open in Vesta</a> for anything not here yet.</> : null}
-      </div>
-      <Application d={p.data} />
-      <Stage {...p} />
-      {SCOPES.map((s) => <Section key={s.scope} scope={s.scope} title={s.title} d={p.data} />)}
-      <Income d={p.data} />
-      <Actions d={p.data} />
-    </div>
-  );
-}
-
-function Application({ d }: { d: WorkData }) {
+export function Application({ d }: { d: WorkData }) {
   const done = d.application.filter((a) => a.ok).length;
   return (
     <section className="card" style={{ gap: 10 }}>
@@ -65,9 +50,9 @@ function Application({ d }: { d: WorkData }) {
   );
 }
 
-function Stage({ stageName, stageOptions, data }: WorkLoanProps) {
+export function Stage({ stageName, stageOptions, data, next }: Pick<WorkLoanProps, "stageName" | "stageOptions" | "data"> & { next?: string }) {
   const { pending, msg, run } = useAct();
-  const [to, setTo] = useState(stageOptions[0] ?? "");
+  const [to, setTo] = useState(next && stageOptions.includes(next) ? next : stageOptions[0] ?? "");
   const [sure, setSure] = useState(false);
   const [who, setWho] = useState<StageAssignees | null>(null);
   const [assignee, setAssignee] = useState("");
@@ -91,7 +76,7 @@ function Stage({ stageName, stageOptions, data }: WorkLoanProps) {
   return (
     <section className="card" style={{ gap: 10 }}>
       <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
-        <h2>Stage</h2>
+        <h2>Move the loan</h2>
         <span className="small muted">Now in Vesta: <strong style={{ color: "var(--text)" }}>{stageName ?? "not set"}</strong></span>
       </div>
       {stageOptions.length ? (
@@ -123,7 +108,7 @@ function Stage({ stageName, stageOptions, data }: WorkLoanProps) {
   );
 }
 
-function Section({ scope, title, d }: { scope: FieldScope; title: string; d: WorkData }) {
+export function Section({ scope, title, d }: { scope: FieldScope; title: string; d: WorkData }) {
   const fields = WORK_FIELDS.filter((f) => f.scope === scope);
   const initial = Object.fromEntries(fields.map((f) => [f.key, d.values[`${scope}.${f.key}`] ?? ""]));
   const [vals, setVals] = useState<Record<string, string>>(initial);
@@ -165,7 +150,7 @@ function Section({ scope, title, d }: { scope: FieldScope; title: string; d: Wor
   );
 }
 
-function Income({ d }: { d: WorkData }) {
+export function Income({ d }: { d: WorkData }) {
   const [employer, setEmployer] = useState("");
   const [monthly, setMonthly] = useState("");
   const { pending, msg, run } = useAct();
@@ -191,97 +176,107 @@ function Income({ d }: { d: WorkData }) {
   );
 }
 
-function Actions({ d }: { d: WorkData }) {
-  const { pending, msg, run } = useAct();
-  const [method, setMethod] = useState<"Electronic" | "Verbal">("Verbal");
-  const [engine, setEngine] = useState(AUS_ENGINES[0].value);
-  const [sure, setSure] = useState<string | null>(null);
-  const loanRef = `v-${d.vestaId}`;
+type Line = { ok: boolean; text: string };
+
+/** Starts a Vesta job and follows it every 3 seconds for up to 2 minutes. */
+function useJob(loanRef: string, kind: "aus" | "credit") {
   const router = useRouter();
-  const [aus, setAus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [ausBusy, setAusBusy] = useState(false);
-  const [credit, setCredit] = useState<{ ok: boolean; text: string } | null>(null);
-  const [creditBusy, setCreditBusy] = useState(false);
-  const [pullType, setPullType] = useState<"Hard" | "Soft">("Hard");
-  const [consent, setConsent] = useState<"Verbal" | "Written" | "Electronic">("Electronic");
-  /** Starts a Vesta job and follows it every 3 seconds for up to 2 minutes. */
-  const follow = async (kind: "aus" | "credit", start: () => ReturnType<typeof runAus>, set: (m: { ok: boolean; text: string }) => void, busy: (b: boolean) => void) => {
-    setSure(null);
-    busy(true);
-    set({ ok: true, text: "Sending to Vesta…" });
+  const [msg, setMsg] = useState<Line | null>(null);
+  const [busy, setBusy] = useState(false);
+  const go = async (start: () => Promise<JobStart>) => {
+    setBusy(true);
+    setMsg({ ok: true, text: "Sending to Vesta…" });
     const r = await start();
     if (!r.ok) {
-      set({ ok: false, text: r.error });
-      busy(false);
+      setMsg({ ok: false, text: r.error });
+      setBusy(false);
       return;
     }
-    set({ ok: true, text: `${r.note} Waiting for the result…` });
+    setMsg({ ok: true, text: `${r.note} Waiting for the result…` });
     for (let i = 0; i < 40; i++) {
       await new Promise((res) => setTimeout(res, 3000));
       const c = await checkJob(loanRef, kind, r.jobId);
       if (c.done) {
-        set({ ok: c.ok, text: c.text });
-        busy(false);
+        setMsg({ ok: c.ok, text: c.text });
+        setBusy(false);
         router.refresh();
         return;
       }
     }
-    set({ ok: true, text: "Still running after two minutes. Check the result in Vesta." });
-    busy(false);
+    setMsg({ ok: true, text: "Still running after two minutes. Check the result in Vesta." });
+    setBusy(false);
   };
-  const submitAus = () => follow("aus", () => runAus(loanRef, engine), setAus, setAusBusy);
-  const submitCredit = () => follow("credit", () => pullCredit(loanRef, pullType, consent), setCredit, setCreditBusy);
+  return { msg, busy, go };
+}
+
+export function EconsentBox({ d }: { d: WorkData }) {
+  const { pending, msg, run } = useAct();
+  const [method, setMethod] = useState<"Electronic" | "Verbal">("Verbal");
+  if (d.econsent === "Accept") return <span className="pill ok">E-SIGN consent is accepted in Vesta</span>;
   return (
-    <section className="card" style={{ gap: 12 }}>
-      <h2>Actions</h2>
+    <div className="stack" style={{ gap: 6 }}>
       <div className="btn-row" style={{ alignItems: "center" }}>
-        <strong style={{ minWidth: 150 }}>E-SIGN consent</strong>
-        {d.econsent === "Accept" ? <span className="pill ok">Accepted in Vesta</span> : (
-          <>
-            <select className="input" style={{ flex: "0 1 160px" }} value={method} onChange={(e) => setMethod(e.target.value as typeof method)} aria-label="How consent was given">
-              <option value="Verbal">Given verbally</option>
-              <option value="Electronic">Given electronically</option>
-            </select>
-            <button type="button" className="btn" disabled={pending} onClick={() => run(() => recordEconsent(loanRef, method))}>Record consent (SU-04)</button>
-          </>
-        )}
+        <select className="input" style={{ flex: "0 1 180px" }} value={method} onChange={(e) => setMethod(e.target.value as typeof method)} aria-label="How consent was given">
+          <option value="Verbal">Given verbally</option>
+          <option value="Electronic">Given electronically</option>
+        </select>
+        <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => recordEconsent(`v-${d.vestaId}`, method))}>Record consent in Vesta</button>
       </div>
+      <Msg m={msg} />
+    </div>
+  );
+}
+
+export function CreditBox({ d }: { d: WorkData }) {
+  const loanRef = `v-${d.vestaId}`;
+  const job = useJob(loanRef, "credit");
+  const [sure, setSure] = useState(false);
+  const [pullType, setPullType] = useState<"Hard" | "Soft">("Hard");
+  const [consent, setConsent] = useState<"Verbal" | "Written" | "Electronic">("Electronic");
+  return (
+    <div className="stack" style={{ gap: 6 }}>
       <div className="btn-row" style={{ alignItems: "center" }}>
-        <strong style={{ minWidth: 150 }}>Pull credit</strong>
-        <select className="input" style={{ flex: "0 1 140px" }} value={pullType} onChange={(e) => { setPullType(e.target.value as typeof pullType); setSure(null); }} aria-label="Pull type">
+        <select className="input" style={{ flex: "0 1 140px" }} value={pullType} onChange={(e) => { setPullType(e.target.value as typeof pullType); setSure(false); }} aria-label="Pull type">
           <option value="Hard">Hard pull</option>
           <option value="Soft">Soft pull</option>
         </select>
-        <select className="input" style={{ flex: "0 1 210px" }} value={consent} onChange={(e) => { setConsent(e.target.value as typeof consent); setSure(null); }} aria-label="How the borrower authorized it">
+        <select className="input" style={{ flex: "0 1 210px" }} value={consent} onChange={(e) => { setConsent(e.target.value as typeof consent); setSure(false); }} aria-label="How the borrower authorized it">
           <option value="Electronic">Authorized electronically</option>
           <option value="Written">Authorized in writing</option>
           <option value="Verbal">Authorized verbally</option>
         </select>
-        {sure === "credit" ? (
+        {sure ? (
           <>
-            <button type="button" className="btn primary" disabled={creditBusy} onClick={() => submitCredit()}>Yes, the borrower authorized it: pull {pullType.toLowerCase()} credit</button>
-            <button type="button" className="btn" onClick={() => setSure(null)}>Cancel</button>
+            <button type="button" className="btn primary" disabled={job.busy} onClick={() => { setSure(false); job.go(() => pullCredit(loanRef, pullType, consent)); }}>Yes, the borrower authorized it: pull {pullType.toLowerCase()} credit</button>
+            <button type="button" className="btn" onClick={() => setSure(false)}>Cancel</button>
           </>
-        ) : <button type="button" className="btn" disabled={pending || creditBusy} onClick={() => setSure("credit")}>Pull tri-merge (SU-06)</button>}
+        ) : <button type="button" className="btn primary" disabled={job.busy} onClick={() => setSure(true)}>Pull credit</button>}
       </div>
-      {credit ? <Msg m={credit} /> : null}
-      <span className="small muted">Through Factual Data, all three bureaus, every borrower on the loan. A hard pull shows on the borrower&apos;s credit report.</span>
+      <Msg m={job.msg} />
+      <span className="small muted">Factual Data, all three bureaus, every borrower on the loan. A hard pull shows on the borrower&apos;s credit report.</span>
+    </div>
+  );
+}
+
+export function AusBox({ d, autoStart }: { d: WorkData; autoStart?: number }) {
+  const loanRef = `v-${d.vestaId}`;
+  const job = useJob(loanRef, "aus");
+  const [engine, setEngine] = useState(AUS_ENGINES[0].value);
+  // "Do it" on the task row runs DU right away.
+  useEffect(() => {
+    if (autoStart) job.go(() => runAus(loanRef, AUS_ENGINES[0].value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart]);
+  return (
+    <div className="stack" style={{ gap: 6 }}>
       <div className="btn-row" style={{ alignItems: "center" }}>
-        <strong style={{ minWidth: 150 }}>Run AUS</strong>
-        <select className="input" style={{ flex: "0 1 180px" }} value={engine} onChange={(e) => { setEngine(e.target.value); setSure(null); }} aria-label="AUS engine">
+        <select className="input" style={{ flex: "0 1 180px" }} value={engine} onChange={(e) => setEngine(e.target.value)} aria-label="AUS engine">
           {AUS_ENGINES.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
         </select>
-        {sure === "aus" ? (
-          <>
-            <button type="button" className="btn primary" disabled={pending || ausBusy} onClick={() => submitAus()}>Yes, submit to {AUS_ENGINES.find((e) => e.value === engine)?.label}</button>
-            <button type="button" className="btn" onClick={() => setSure(null)}>Cancel</button>
-          </>
-        ) : <button type="button" className="btn" disabled={pending || ausBusy} onClick={() => setSure("aus")}>Submit (SU-08)</button>}
+        <button type="button" className="btn primary" disabled={job.busy} onClick={() => job.go(() => runAus(loanRef, engine))}>Submit to {AUS_ENGINES.find((e) => e.value === engine)?.label}</button>
       </div>
-      {aus ? <Msg m={aus} /> : null}
+      <Msg m={job.msg} />
       <span className="small muted">AUS needs credit pulled first, plus the borrower&apos;s date of birth and whether they&apos;ll live in the home.</span>
-      <span className="small muted">Coming next: send disclosures and order the appraisal. Each needs UFF&apos;s vendor settings in Vesta first.</span>
-      <Msg m={msg} />
-    </section>
+    </div>
   );
 }

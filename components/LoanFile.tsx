@@ -8,21 +8,23 @@ import { STAGE_SOURCES, STAGES } from "@/lib/sample-data";
 import type { LoanAging } from "@/lib/aging";
 import { VESTA_STAGES } from "@/lib/tasks/stages";
 import { setOwnerAction } from "@/app/(app)/loan-actions";
+import { changeArchive } from "@/app/(app)/archive-actions";
 import { HEALTH_LABEL } from "@/lib/loan-view";
 import type { LoanTimeline } from "@/lib/timeline";
 import { Timeline } from "./LoanTimeline";
 import { VestaDetails } from "./VestaDetails";
 import type { VestaLoanDetail } from "@/lib/vesta/loan";
-import { LoanTasks, type LoanTasksProps } from "./tasks/LoanTasks";
-import { WorkLoan, type WorkLoanProps } from "./WorkLoan";
+import type { LoanTasksProps } from "./tasks/LoanTasks";
+import type { WorkLoanProps } from "./WorkLoan";
+import { LoanWorkbench } from "./LoanWorkbench";
+import type { WelcomeRow } from "@/lib/welcome-run";
 
-type Tab = "work" | "tasks" | "timeline" | "vesta" | "overview";
+type Tab = "work" | "timeline" | "overview" | "vesta";
 const TABS: { id: Tab; label: string }[] = [
-  { id: "work", label: "Work the loan" },
-  { id: "tasks", label: "Tasks" },
-  { id: "timeline", label: "Bots & timeline" },
+  { id: "work", label: "Tasks" },
+  { id: "overview", label: "Conditions" },
+  { id: "timeline", label: "Messages & history" },
   { id: "vesta", label: "Vesta details" },
-  { id: "overview", label: "Status & conditions" },
 ];
 
 type StageEntry = { stage: string; enteredAt: string; estimated: boolean; leftAt: string | null };
@@ -40,6 +42,32 @@ function statusLine(a: LoanAging, next: LoanTasksProps["summary"]["next"] | unde
   if (a.lockDays !== null && a.lockDays >= 0 && a.lockDays <= 5) parts.push(`Lock expires ${day(a.lockExpires)}.`);
   parts.push(`Owner: ${a.owner}${a.ownerAssigned ? "" : " (default)"}.`);
   return parts.join(" ");
+}
+
+/** Archives a voice-agent lead: it leaves the pipeline and inbox matching. */
+function ArchiveLead({ l }: { l: Loan }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <span className="btn-row" style={{ alignItems: "center", gap: 6 }}>
+      <button
+        type="button"
+        className="btn"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            const r = await changeArchive("lead", "archive", [{ id: l.id.replace(/^call-/, ""), label: l.name }]);
+            if (r.ok) router.push("/loans");
+            else setMsg(r.error);
+          })
+        }
+      >
+        Archive this lead
+      </button>
+      {msg ? <span className="small late-text">{msg}</span> : null}
+    </span>
+  );
 }
 
 function OwnerPicker({ loanId, a, owners }: { loanId: string; a: LoanAging; owners: string[] }) {
@@ -72,9 +100,9 @@ function OwnerPicker({ loanId, a, owners }: { loanId: string; a: LoanAging; owne
   );
 }
 
-export function LoanFile({ loan: l, vesta, timeline, tasks, work, aging, history, owners, trackingNote }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; work?: WorkLoanProps | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null }) {
-  const [tab, setTab] = useState<Tab>(work ? "work" : tasks ? "tasks" : "timeline");
-  const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "tasks" || tasks) && (t.id !== "work" || work));
+export function LoanFile({ loan: l, vesta, timeline, tasks, work, pricing, aging, history, owners, trackingNote }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; work?: WorkLoanProps | null; pricing?: WelcomeRow | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null }) {
+  const [tab, setTab] = useState<Tab>(tasks ? "work" : "timeline");
+  const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "work" || tasks));
   const consents = [
     { label: "AI disclosure", ok: l.consent.aiDisclosure },
     { label: "TCPA consent (calls + texts)", ok: l.consent.tcpa },
@@ -95,7 +123,8 @@ export function LoanFile({ loan: l, vesta, timeline, tasks, work, aging, history
             <div className="btn-row" style={{ alignItems: "center" }}>
               <h1 style={{ fontSize: 22 }}>{l.name}</h1>
               <span className={`pill ${l.health}`}>{HEALTH_LABEL[l.health]}</span>
-              {l.source === "call_leads" ? <span className="pill info">Live voice-agent lead</span> : null}
+              {l.source === "call_leads" ? <span className="pill info">Lead</span> : null}
+              {l.source === "call_leads" ? <ArchiveLead l={l} /> : null}
               {l.source === "vesta" ? <span className="pill info">Live from Vesta</span> : null}
             </div>
             <span className="muted">{l.purpose} · {l.amount} · {l.program} · {l.state} · Vesta {l.vesta}</span>
@@ -170,8 +199,7 @@ export function LoanFile({ loan: l, vesta, timeline, tasks, work, aging, history
             ))}
           </div>
 
-          {tab === "work" && work ? <WorkLoan {...work} /> : null}
-          {tab === "tasks" && tasks ? <LoanTasks {...tasks} /> : null}
+          {tab === "work" && tasks ? <LoanWorkbench p={tasks} work={work ?? null} pricing={pricing ?? null} /> : null}
           {tab === "vesta" && vesta ? <VestaDetails d={vesta} /> : null}
 
           {tab === "overview" ? (

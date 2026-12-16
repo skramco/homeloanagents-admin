@@ -14,7 +14,7 @@ export default async function TaskMapPage() {
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div className="stack" style={{ gap: 20 }}>
-      <div><Link href="/tasks" className="btn link" style={{ paddingLeft: 0, textDecoration: "none" }}>Back to tasks</Link></div>
+      <div><Link href="/settings" className="btn link" style={{ paddingLeft: 0, textDecoration: "none" }}>Back to settings</Link></div>
       <header className="page-head">
         <h1>Task map</h1>
         <span className="muted">{TASK_MAP.title}. Schema {TASK_MAP.schema_version}, {TASK_MAP.counts.total_tasks} tasks ({TASK_MAP.counts.baseline_tasks} baseline, {TASK_MAP.counts.state_tasks} state). Read-only: change the JSON in the repo to change a task.</span>

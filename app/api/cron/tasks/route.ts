@@ -6,7 +6,8 @@
  *
  * Borrower follow-ups are not sent from here: they ride in the borrower's daily update, which a
  * person approves in the Inbox. Bots that act in Vesta write their plans here (lib/tasks/plans.ts);
- * nothing runs until a person OKs a plan in Inbox, Bot plans.
+ * nothing runs until a person OKs a plan in Inbox, Bot plans, except tasks a person set to
+ * "Always" on the loan page (internal work only; lib/tasks/auto.ts).
  */
 
 import { activeLoan } from "@/lib/tasks/stages";
@@ -19,6 +20,7 @@ import { vestaFetch } from "@/lib/vesta/config";
 import { checklistForLoan } from "@/lib/tasks/service";
 import { loadBotSettings, tasksDb } from "@/lib/tasks/store";
 import { proposePlans } from "@/lib/tasks/plans";
+import { loadAuto, runAlways } from "@/lib/tasks/auto";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -46,10 +48,10 @@ export async function POST(req: Request) {
   const all = pipe.loans.filter((l) => activeLoan(l));
   const start = all.length > PER_RUN ? (new Date().getUTCHours() * PER_RUN) % all.length : 0;
   const active = [...all.slice(start), ...all.slice(0, start)].slice(0, PER_RUN);
-  const bots = await loadBotSettings();
+  const [bots, auto] = await Promise.all([loadBotSettings(), loadAuto()]);
   const saved = await loadCachedDetails(env, active.map(vestaIdOfLoan));
   let vestaCalls = 0;
-  const results: { loan: string; ok: boolean; late?: number; plans?: number; error?: string }[] = [];
+  const results: { loan: string; ok: boolean; late?: number; plans?: number; always?: number; error?: string }[] = [];
   const began = Date.now();
   let next = 0;
   const one = async (loan: (typeof active)[number]) => {
@@ -66,7 +68,9 @@ export async function POST(req: Request) {
       }
       const r = await checklistForLoan(loan, vLoan, { env, actor: "sweep" });
       const plans = vLoan && !r.saveError ? await proposePlans(loan.id, env, r.checklist, bots).catch(() => 0) : 0;
-      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, plans, error: r.saveError ?? (status ? `Vesta ${status}` : vLoan ? undefined : "No saved Vesta details yet") });
+      // Tasks with "Always" on (internal work only): the bot does them now.
+      const always = vLoan && !r.saveError ? await runAlways(loan.id, env, r.checklist, bots, auto).catch(() => 0) : 0;
+      results.push({ loan: loan.id, ok: !r.saveError, late: r.checklist.summary.late, plans, always, error: r.saveError ?? (status ? `Vesta ${status}` : vLoan ? undefined : "No saved Vesta details yet") });
     } catch (e) {
       results.push({ loan: loan.id, ok: false, error: e instanceof Error ? e.message : String(e) });
     }

@@ -18,6 +18,7 @@ import { BOT_BY_ID, TEMPLATE_BY_ID } from "./map";
 import { NA_APPROVERS, ROLE_PEOPLE } from "./people";
 import { recordBotDone, tasksDb, type BotSettings } from "./store";
 import { STAGE_TEMPLATE, stageMoveBot } from "./stage-move";
+import { TASK_ACTIONS, canAlways } from "./task-kinds";
 
 export type PlanStep = { method: "GET" | "POST" | "PUT" | "PATCH"; path: string; body?: unknown; why: string };
 export type Proposal = { summary: string; steps: PlanStep[]; completesTask: boolean };
@@ -112,7 +113,7 @@ function planRow(loanRef: string, env: VestaEnv, templateId: string, b: BotSetti
 export async function proposeOne(loanRef: string, env: VestaEnv, x: ComputedTask, b: BotSettings | undefined, by: string): Promise<string | null> {
   const p = PROPOSERS[x.t.id];
   if (!p) return "This bot can't plan this task yet.";
-  if (!botPlans(b, env)) return `Switch the bot on, set it to act after a person's OK, and give it a ${env.toUpperCase()} Vesta user first (Bots page).`;
+  if (!botPlans(b, env)) return `Switch the bot on, set it to act after a person's OK, and give it a ${env.toUpperCase()} Vesta user first (Settings, Bots).`;
   const blocker = completionBlocker(x);
   if (blocker) return blocker;
   const plan = p(x, encodeURIComponent(loanRef.replace(/^v-/, "")));
@@ -131,7 +132,7 @@ export async function proposeStageMove(loanRef: string, env: VestaEnv, from: str
   if (!botId) return "A bot can't move a loan to that stage. Do it in Vesta.";
   const b = bots.get(botId);
   const name = BOT_BY_ID.get(botId)?.name ?? botId;
-  if (!botPlans(b, env)) return `Switch on the ${name} bot, set it to act after a person's OK, and give it a ${env.toUpperCase()} Vesta user first (Bots page).`;
+  if (!botPlans(b, env)) return `Switch on the ${name} bot, set it to act after a person's OK, and give it a ${env.toUpperCase()} Vesta user first (Settings, Bots).`;
   const vestaId = encodeURIComponent(loanRef.replace(/^v-/, ""));
   const plan: Proposal = {
     summary: `Move the loan in Vesta from ${from ?? "its current stage"} to ${to}. This changes the stage only; tasks are still marked done on the loan page.`,
@@ -183,13 +184,17 @@ export async function rejectPlan(id: string, person: string, reason: string): Pr
  * the first failed step. The task is marked done (by the bot) only when the plan says it
  * finishes the task and every step worked; sign-offs are still needed where the task needs one.
  */
-export async function approveAndRun(args: { id: string; person: string; checklist: (loanRef: string) => Promise<Checklist>; bots: Map<string, BotSettings> }): Promise<{ ok: boolean; message: string }> {
+export async function approveAndRun(args: { id: string; person: string; checklist: (loanRef: string) => Promise<Checklist>; bots: Map<string, BotSettings>; always?: boolean; doIt?: boolean }): Promise<{ ok: boolean; message: string }> {
   const s = getSupabaseAdmin();
   const got = await s.from("bot_plans").select("*").eq("id", args.id).maybeSingle();
   if (got.error || !got.data) return { ok: false, message: got.error?.message ?? "Plan not found." };
   const plan = got.data as BotPlan;
   if (plan.status !== "proposed") return { ok: false, message: "This plan was already decided." };
-  if (!canApprove(args.person, plan)) return { ok: false, message: plan.vesta_env === "prod" ? "Only Mark can OK a plan on PROD." : "You can't OK this bot's plan." };
+  // A person's "Do it" click on the loan page is the OK for that task (Mark, 2026-12-16). "Always",
+  // switched on by Mark or Lorinn for internal work only, stands in for the click.
+  const byAlways = Boolean(args.always && canAlways(plan.template_id));
+  const byClick = Boolean(args.doIt && TASK_ACTIONS[plan.template_id] && (plan.vesta_env !== "prod" || args.person === "Mark"));
+  if (!byAlways && !byClick && !canApprove(args.person, plan)) return { ok: false, message: plan.vesta_env === "prod" ? "Only Mark can OK a plan on PROD." : "You can't OK this bot's plan." };
   const now = () => new Date().toISOString();
   if (Date.now() - new Date(plan.proposed_at).getTime() > PLAN_TTL_MS) {
     await s.from("bot_plans").update({ status: "expired", finished_at: now() }).eq("id", plan.id).eq("status", "proposed");

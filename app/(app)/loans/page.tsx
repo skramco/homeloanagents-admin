@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { PipelineView, type PipelineRow } from "@/components/PipelineView";
 import { loadLoans, supabaseConfigured } from "@/lib/data";
 import { loadOverview } from "@/lib/overview";
@@ -28,7 +27,7 @@ export default async function PipelinePage() {
         <div className="banner">
           <span className="live-dot" /> {vesta.loans.length}
           {vesta.total !== null && vesta.total > vesta.loans.length ? ` of ${vesta.total}` : ""} loan file{vesta.loans.length === 1 ? "" : "s"} from Vesta {env}.
-          {liveError ? ` Voice-agent leads couldn't load (${liveError}).` : supabaseConfigured() ? <> {liveCount} voice-agent lead{liveCount === 1 ? "" : "s"}. <Link href="/leads">Archive or delete leads</Link></> : null}{" "}
+          {liveError ? ` Voice-agent leads couldn't load (${liveError}).` : supabaseConfigured() ? <> {liveCount} voice-agent lead{liveCount === 1 ? "" : "s"}.</> : null}{" "}
           <RefreshPipeline syncedAt={vesta.syncedAt ?? null} />
         </div>
       )}

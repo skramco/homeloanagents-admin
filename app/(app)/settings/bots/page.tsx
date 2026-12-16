@@ -46,7 +46,7 @@ function TaskLine({ label, t }: { label: string; t?: TaskStats }) {
 }
 
 export default async function BotsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const tab = (await searchParams).tab === "setup" ? "setup" : "console";
+  const tab = (await searchParams).tab === "console" ? "console" : "setup";
   const [{ loans, liveCount, liveError }, activity, hooks, botSettings, session, ladder, scored] = await Promise.all([
     loadLoans(),
     loadActivity(),
@@ -147,12 +147,13 @@ export default async function BotsPage({ searchParams }: { searchParams: Promise
   return (
     <div className="stack" style={{ gap: 20 }}>
       <header className="page-head">
+        <Link href="/settings" className="btn link" style={{ paddingLeft: 0, textDecoration: "none" }}>Back to settings</Link>
         <h1>Bots</h1>
-        <span className="muted">How well each bot is doing, and how much a person must read before its work goes out. Nothing goes out or changes in Vesta without a person.</span>
+        <span className="muted">Switch each bot on and give it the Vesta user it acts as. Then &quot;Do it&quot; and &quot;Always&quot; on a loan&apos;s tasks can use it.</span>
       </header>
       <div className="btn-row" aria-label="Bots view">
-        <Link href="/bots" className="chip" aria-pressed={tab === "console"}>Console</Link>
-        <Link href="/bots?tab=setup" className="chip" aria-pressed={tab === "setup"}>Setup</Link>
+        <Link href="/settings/bots" className="chip" aria-pressed={tab === "setup"}>Setup</Link>
+        <Link href="/settings/bots?tab=console" className="chip" aria-pressed={tab === "console"}>How they&apos;re doing</Link>
       </div>
       {tab === "console" ? (
         <section className="card" style={{ gap: 10 }}>

@@ -3,6 +3,7 @@ import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { VESTA_PROD_ROLES } from "@/lib/vesta/config";
 import { viewSettingsStatus } from "@/lib/vesta/view-settings";
 import { ViewSettingsForm } from "@/components/ViewSettingsForm";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,11 @@ export default async function SettingsPage() {
       </header>
       {status.error ? <div className="banner warn">Saved settings couldn&apos;t be read ({status.error}). Using the Netlify variables.</div> : null}
       <ViewSettingsForm status={status} canEdit={canEdit} />
+      <section className="card" style={{ gap: 8 }}>
+        <h2>More settings</h2>
+        <Link href="/settings/bots">Bots: switch them on and set the Vesta user each one acts as</Link>
+        <Link href="/settings/tasks">Task map: business-day calendar, stage targets and every task</Link>
+      </section>
     </div>
   );
 }

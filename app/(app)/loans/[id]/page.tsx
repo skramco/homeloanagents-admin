@@ -16,6 +16,8 @@ import { saveCachedDetail } from "@/lib/vesta/loan-cache";
 import { currentStageName, stageMoveOptions } from "@/lib/tasks/stage-move";
 import { readWorkData } from "@/lib/vesta/work";
 import { vestaLoanUrl } from "@/lib/tasks/vesta-actions";
+import { loadWelcome } from "@/lib/welcome-state";
+import { rowFor, sentStates } from "@/lib/welcome-run";
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -28,7 +30,14 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
   const [{ raw, rawConditions, ...vesta }, env, session, targets] = await Promise.all([loadVestaLoanDetail(vestaId), currentVestaEnv(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value), loadTargets()]);
   // The loan page reads Vesta live anyway: keep the saved copy current so the drafter and sweep see it.
   if (raw && rawConditions) after(() => saveCachedDetail(env, vestaId, raw, rawConditions, loan.vestaUpdatedAt ?? null));
-  const [tracking, history] = await Promise.all([loadTracking(env), loadStageHistory(env, vestaId)]);
+  const [tracking, history, welcome, sent] = await Promise.all([
+    loadTracking(env),
+    loadStageHistory(env, vestaId),
+    loadWelcome(env, [vestaId]).catch(() => new Map()),
+    sentStates([loan.id]).catch(() => new Map()),
+  ]);
+  // The pricing task (SU-09) opens the welcome sequence's pricing card for this loan.
+  const pricing = raw ? rowFor(loan, raw as Record<string, unknown>, welcome.get(vestaId.toLowerCase()) ?? {}, sent) : null;
   const tasks = await loanTasksProps(loan, raw ?? null, env, session?.name ?? "admin").catch((e: Error) => {
     console.error("loan tasks:", e);
     return null;
@@ -58,6 +67,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       timeline={timeline}
       tasks={tasks}
       work={raw ? { data: readWorkData(vestaId, raw as Record<string, unknown>), stageName: liveStage, stageOptions: stageMoveOptions(raw as Record<string, unknown>, liveStage), env, vestaUrl: vestaLoanUrl(env, vestaId) } : null}
+      pricing={pricing}
       aging={aging}
       history={history}
       owners={ROLES}
