@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type JobKind, type WorkData } from "@/lib/vesta/work";
 import { addContactAction, listContactsAction, previewDisclosureAction, sendDisclosureAction, type ContactList } from "@/app/(app)/do-actions";
-import { addIncome, checkJob, loadStageAssignees, pullCredit, moveStageNow, type JobStart, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
+import { addIncome, checkJob, listVerificationOrders, miQuotes, orderAssets, orderIncome, orderMi, type MiQuotes, type VerificationOrder, loadStageAssignees, pullCredit, moveStageNow, type JobStart, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
 
@@ -348,6 +348,131 @@ export function DisclosureBox({ loanRef, templateId, packages }: { loanRef: stri
       <Msg m={preview.msg} />
       <Msg m={send.msg} />
       <span className="small muted">Goes out through DocMagic. Sending reaches the borrower, so it always takes your click. The task closes when DocMagic confirms the send.</span>
+    </div>
+  );
+}
+
+function useOrders(loanRef: string, what: "income" | "assets", tick: unknown) {
+  const [orders, setOrders] = useState<VerificationOrder[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    listVerificationOrders(loanRef, what).then((r) => live && setOrders(r.ok ? r.orders : []));
+    return () => {
+      live = false;
+    };
+  }, [loanRef, what, tick]);
+  return orders;
+}
+
+const OrderList = ({ orders }: { orders: VerificationOrder[] | null }) =>
+  orders && orders.length ? (
+    <span className="small"><span className="muted">Orders so far:</span> {orders.slice(0, 5).map((o) => `${o.provider} ${o.type ? `(${o.type}) ` : ""}${o.status}${o.at ? ` ${o.at.slice(0, 10)}` : ""}`).join("; ")}</span>
+  ) : orders ? <span className="small muted">No orders on this loan yet.</span> : null;
+
+/** Income verification through Truv or AccountChek. Reaches the borrower, so it asks twice. */
+export function IncomeOrderBox({ d, vendors }: { d: WorkData; vendors: string[] }) {
+  const loanRef = `v-${d.vestaId}`;
+  const job = useJob(loanRef, "income");
+  const orders = useOrders(loanRef, "income", job.finished);
+  const [vendor, setVendor] = useState(vendors[0] ?? "");
+  const [type, setType] = useState("InstantPull");
+  const [sure, setSure] = useState(false);
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <OrderList orders={orders} />
+      <div className="btn-row" style={{ alignItems: "center" }}>
+        <select className="input" style={{ flex: "0 1 160px" }} value={vendor} onChange={(e) => { setVendor(e.target.value); setSure(false); }} aria-label="Vendor">
+          {vendors.map((v) => <option key={v} value={v}>{v}</option>)}
+        </select>
+        <select className="input" style={{ flex: "0 1 270px" }} value={type} onChange={(e) => { setType(e.target.value); setSure(false); }} aria-label="How the borrower verifies">
+          <option value="InstantPull">Instant (borrower connects payroll)</option>
+          <option value="Credentials">Payroll login, per employer</option>
+        </select>
+        {sure ? (
+          <>
+            <button type="button" className="btn primary" disabled={job.busy} onClick={() => { setSure(false); job.go(() => orderIncome(loanRef, vendor, type)); }}>Yes, order from {vendor}</button>
+            <button type="button" className="btn" onClick={() => setSure(false)}>Cancel</button>
+          </>
+        ) : <button type="button" className="btn primary" disabled={job.busy} onClick={() => setSure(true)}>Order income verification</button>}
+      </div>
+      <Msg m={job.msg} />
+      <span className="small muted">Every borrower on the loan. The vendor contacts the borrower, so this always takes your click.</span>
+    </div>
+  );
+}
+
+/** Asset verification through AccountChek or Truv. Reaches the borrower, so it asks twice. */
+export function AssetOrderBox({ d, vendors }: { d: WorkData; vendors: string[] }) {
+  const loanRef = `v-${d.vestaId}`;
+  const job = useJob(loanRef, "assets");
+  const orders = useOrders(loanRef, "assets", job.finished);
+  const [vendor, setVendor] = useState(vendors[0] ?? "");
+  const [sure, setSure] = useState(false);
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <OrderList orders={orders} />
+      <div className="btn-row" style={{ alignItems: "center" }}>
+        <select className="input" style={{ flex: "0 1 160px" }} value={vendor} onChange={(e) => { setVendor(e.target.value); setSure(false); }} aria-label="Vendor">
+          {vendors.map((v) => <option key={v} value={v}>{v}</option>)}
+        </select>
+        {sure ? (
+          <>
+            <button type="button" className="btn primary" disabled={job.busy} onClick={() => { setSure(false); job.go(() => orderAssets(loanRef, vendor)); }}>Yes, order from {vendor}</button>
+            <button type="button" className="btn" onClick={() => setSure(false)}>Cancel</button>
+          </>
+        ) : <button type="button" className="btn primary" disabled={job.busy} onClick={() => setSure(true)}>Order asset verification</button>}
+      </div>
+      <Msg m={job.msg} />
+      <span className="small muted">Every borrower gets their own order. The vendor contacts the borrower, so this always takes your click.</span>
+    </div>
+  );
+}
+
+const money = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }));
+
+/** MI: get quotes (Enact is UFF's MI company), pick one, order it. */
+export function MiBox({ d, vendors }: { d: WorkData; vendors: string[] }) {
+  const loanRef = `v-${d.vestaId}`;
+  const { pending, msg, run } = useAct();
+  const [plan, setPlan] = useState("Monthly");
+  const [quotes, setQuotes] = useState<MiQuotes | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pick, setPick] = useState("");
+  const [orderType, setOrderType] = useState<"Delegated" | "NonDelegated">("NonDelegated");
+  const preferred = vendors[0];
+  const rows = quotes?.ok ? [...quotes.quotes].sort((a, b) => Number(b.provider === preferred) - Number(a.provider === preferred)) : [];
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="btn-row" style={{ alignItems: "center" }}>
+        <select className="input" style={{ flex: "0 1 170px" }} value={plan} onChange={(e) => setPlan(e.target.value)} aria-label="Premium plan">
+          <option value="Monthly">Monthly premium</option>
+          <option value="SinglePremium">Single premium</option>
+          <option value="SplitPremium">Split premium</option>
+          <option value="Annual">Annual premium</option>
+        </select>
+        <button type="button" className="btn" disabled={busy} onClick={async () => { setBusy(true); setPick(""); setQuotes(await miQuotes(loanRef, plan)); setBusy(false); }}>{busy ? "Getting quotes…" : "Get MI quotes"}</button>
+      </div>
+      {quotes && !quotes.ok ? <span className="small" style={{ color: "#A3261B" }}>{quotes.error}</span> : null}
+      {quotes?.ok && quotes.problems.length ? <span className="small" style={{ color: "#A3261B" }}>{quotes.problems.join(" · ")}</span> : null}
+      {quotes?.ok && !rows.length ? <span className="small muted">No quotes came back.</span> : null}
+      {rows.map((q) => (
+        <label key={q.id} className="small" style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
+          <input type="radio" name={`mi-${d.vestaId}`} checked={pick === q.id} onChange={() => setPick(q.id)} />
+          <strong>{q.provider}</strong>{q.provider === preferred ? <span className="pill ok">UFF&apos;s MI company</span> : null}
+          <span>{q.plan}: {money(q.monthly)} a month{q.upfront ? `, ${money(q.upfront)} upfront` : ""}{q.coverage !== null ? `, ${q.coverage}% coverage` : ""}{q.expires ? ` (good until ${q.expires.slice(0, 10)})` : ""}</span>
+        </label>
+      ))}
+      {rows.length ? (
+        <div className="btn-row" style={{ alignItems: "center" }}>
+          <select className="input" style={{ flex: "0 1 190px" }} value={orderType} onChange={(e) => setOrderType(e.target.value as typeof orderType)} aria-label="Order type">
+            <option value="NonDelegated">Non-delegated</option>
+            <option value="Delegated">Delegated</option>
+          </select>
+          <button type="button" className="btn primary" disabled={pending || !pick} onClick={() => run(() => orderMi(loanRef, pick, orderType))}>Order MI with this quote</button>
+        </div>
+      ) : null}
+      <Msg m={msg} />
+      <span className="small muted">Getting quotes orders nothing. Ordering selects the quote on the loan and places the order.</span>
     </div>
   );
 }

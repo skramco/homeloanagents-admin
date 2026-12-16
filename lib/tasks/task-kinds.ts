@@ -8,7 +8,7 @@
  * don't need an AUS run, so a person decides per loan (Mark, 2026-12-16).
  */
 
-export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance" | "contact" | "disclosure";
+export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance" | "contact" | "disclosure" | "income" | "assets" | "mi";
 
 /** internal: stays in Vesta and the admin. borrower / credit / rate: needs a person's click every time. */
 export type Reach = "internal" | "borrower" | "credit" | "rate";
@@ -30,6 +30,8 @@ export type TaskAction = {
   contact?: { type: string; label: string; from: string[] };
   /** kind "disclosure": the UFF package names a person can pick, first is the default. */
   packages?: string[];
+  /** kind "income" / "assets" / "mi": the vendors UFF uses, first is the default (Mark, 2026-12-16). */
+  vendors?: string[];
 };
 
 const TITLE = ["TitleAgent", "ClosingAgent", "EscrowAgent"];
@@ -52,6 +54,9 @@ export const TASK_ACTIONS: Record<string, TaskAction> = {
   "DS-02": { kind: "compliance", doIt: "Run compliance test", reach: "internal", calls: "PUT /loans/{loanId}/compliance/run" },
   "CT-03": { kind: "compliance", doIt: "Run compliance test", reach: "internal", calls: "PUT /loans/{loanId}/compliance/run" },
   "DS-03": { kind: "disclosure", doIt: null, reach: "borrower", packages: ["Predisclosure", "LoanEstimate"], calls: "POST /loans/{loanId}/disclosures/preview, then /disclosures/send (DocMagic)" },
+  "PR-09": { kind: "income", doIt: null, reach: "borrower", vendors: ["Truv", "AccountChek"], calls: "POST /loans/{loanId}/income-verification/order" },
+  "PR-12": { kind: "assets", doIt: null, reach: "borrower", vendors: ["AccountChek", "Truv"], calls: "POST /loans/{loanId}/asset-verification/order" },
+  "UW-11": { kind: "mi", doIt: null, reach: "internal", vendors: ["Enact"], calls: "POST /loans/{loanId}/mi/view-quotes, then /mi/order" },
   "PR-02": contact("TitleAgent", "title company", TITLE),
   "PR-03": contact("EscrowAgent", "escrow company", ["EscrowAgent", "ClosingAgent", "TitleAgent"]),
   "AL-02": contact("ClosingAgent", "closing agent", TITLE),

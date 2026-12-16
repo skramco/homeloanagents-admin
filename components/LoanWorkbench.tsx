@@ -11,7 +11,7 @@ import { finishStageForTestAction } from "@/app/(app)/task-actions";
 import { doTaskAction, doneWithNoteAction, setAlwaysAction, skipWithNoteAction } from "@/app/(app)/do-actions";
 import { runPricingAction } from "@/app/(app)/welcome-actions";
 import { FactsPanel, TaskDetail, TONE, StateDetails, type LoanTasksProps } from "./tasks/LoanTasks";
-import { Application, AusBox, ContactBox, CreditBox, DisclosureBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
+import { Application, AssetOrderBox, AusBox, ContactBox, IncomeOrderBox, MiBox, CreditBox, DisclosureBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
 import { WelcomeCard } from "./WelcomeBoard";
 import { WriteIt } from "./WriteIt";
 
@@ -182,7 +182,7 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
     else if (a.kind === "pricing") run(() => runPricingAction(p.loanRef), onOpen);
     else onOpen();
   };
-  const doLabel = a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : a.kind === "contact" ? `Add ${a.contact?.label ?? "company"}` : a.kind === "disclosure" ? "Preview and send" : "Open") : null;
+  const doLabel = a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : a.kind === "contact" ? `Add ${a.contact?.label ?? "company"}` : a.kind === "disclosure" ? "Preview and send" : a.kind === "income" ? "Order income check" : a.kind === "assets" ? "Order asset check" : a.kind === "mi" ? "Get MI quotes" : "Open") : null;
   return (
     <div id={`task-${t.id}`} className={`task ${open ? "open" : ""}`}>
       <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "10px 16px" }}>
@@ -258,6 +258,9 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump }: { x: ComputedTask; p: L
       const wait = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
       body = wait.length ? <span className="small muted">Disclosures unlock once {wait.join(", ")} {wait.length > 1 ? "are" : "is"} done (fees and the compliance test come first).</span> : <DisclosureBox loanRef={p.loanRef} templateId={x.t.id} packages={a.packages} />;
     }
+    if (a.kind === "income") body = <IncomeOrderBox d={d} vendors={a.vendors ?? []} />;
+    if (a.kind === "assets") body = <AssetOrderBox d={d} vendors={a.vendors ?? []} />;
+    if (a.kind === "mi") body = <MiBox d={d} vendors={a.vendors ?? []} />;
     if (a.kind === "pricing") body = pricing ? <WelcomeCard row={pricing} isMark={p.isMark} /> : <span className="small muted">Pricing works once the loan is in Vesta with the borrower&apos;s details.</span>;
   }
   return (
