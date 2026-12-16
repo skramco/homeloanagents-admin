@@ -62,3 +62,14 @@ test("yes/no fields and AUS job results read in plain words", async () => {
   assert.match(ausJobText({ jobStatus: "Failed", errors: ["User not authenticated"] }).text, /AUS login/);
   assert.equal(ausJobText({ jobStatus: "Completed", errors: [] }).ok, true);
 });
+
+test("a credit pull goes to Factual Data for every borrower, all three bureaus", async () => {
+  const { creditPullBody, jobText } = await import("../lib/vesta/work");
+  const one = creditPullBody(["b1"], "Hard", "Electronic");
+  assert.equal(one.requestType, "Individual");
+  assert.equal(one.selectedCreditProvider, "FactualData");
+  assert.deepEqual(one.borrowers, [{ borrowerId: "b1", consentType: "Electronic" }]);
+  assert.equal(one.pullEquifax && one.pullExperian && one.pullTransUnion, true);
+  assert.equal(creditPullBody(["b1", "b2"], "Soft", "Verbal").requestType, "Joint");
+  assert.match(jobText("credit", { jobStatus: "Failed", errors: ["User not authenticated"] }).text, /credit vendor login/);
+});

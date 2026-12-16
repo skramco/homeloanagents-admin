@@ -93,6 +93,7 @@ export type AppItem = { label: string; ok: boolean | null; note?: string };
 export type WorkData = {
   vestaId: string;
   borrowerId: string | null;
+  borrowerIds: string[];
   values: Record<string, string>;
   incomes: IncomeRow[];
   application: AppItem[];
@@ -137,6 +138,7 @@ export function readWorkData(vestaId: string, vLoan: Json | null): WorkData {
   return {
     vestaId,
     borrowerId: s(b.id) || null,
+    borrowerIds: (Array.isArray(loan.borrowers) ? (loan.borrowers as unknown[]) : []).filter(isObj).map((x) => s(x.id)).filter(Boolean),
     values,
     incomes,
     application,
@@ -156,17 +158,39 @@ export function employmentIncomeBody(borrowerId: string, employer: string, month
   };
 }
 
-/** An AUS job's state in plain words. Vesta's errors are passed through as they are. */
-export function ausJobText(job: unknown): { done: boolean; ok: boolean; text: string } {
+export type JobKind = "aus" | "credit";
+
+/** A Vesta job's state in plain words (AUS run or credit pull). Vesta's errors are passed through as they are. */
+export function jobText(kind: JobKind, job: unknown): { done: boolean; ok: boolean; text: string } {
   const j = isObj(job) ? job : {};
   const status = s(j.jobStatus);
   const errors = Array.isArray(j.errors) ? j.errors.map((e) => s(e)).filter(Boolean) : [];
-  if (status === "Completed") return { done: true, ok: true, text: "AUS finished. Read the findings in Vesta, then mark SU-08 done." };
+  const name = kind === "aus" ? "AUS" : "Credit";
+  if (status === "Completed") return { done: true, ok: true, text: kind === "aus" ? "AUS finished. Read the findings in Vesta, then mark SU-08 done." : "Credit is in. Scores and liabilities are on the borrower in Vesta; SU-06 is marked done." };
   if (status === "Failed") {
-    const why = errors.map((e) => (/not authenticated/i.test(e) ? `${e} (the AUS login for this Vesta user isn't set up)` : e));
-    return { done: true, ok: false, text: `AUS failed: ${why.join(" · ") || "no reason given"}` };
+    const why = errors.map((e) => (/not authenticated/i.test(e) ? `${e} (the ${kind === "aus" ? "AUS" : "credit vendor"} login for this Vesta user isn't set up)` : e));
+    return { done: true, ok: false, text: `${name} failed: ${why.join(" · ") || "no reason given"}` };
   }
-  return { done: false, ok: true, text: "AUS is running…" };
+  return { done: false, ok: true, text: `${name} is running…` };
 }
+
+/** Kept for the AUS tests and callers. */
+export const ausJobText = (job: unknown) => jobText("aus", job);
+
+/** The body for a new tri-merge credit pull through Factual Data, UFF's credit vendor (Mark, Dec 2026). */
+export function creditPullBody(borrowerIds: string[], pullType: "Hard" | "Soft", consent: "Verbal" | "Written" | "Electronic"): Json {
+  return {
+    actionType: "PullNew",
+    pullType,
+    requestType: borrowerIds.length > 1 ? "Joint" : "Individual",
+    borrowers: borrowerIds.map((borrowerId) => ({ borrowerId, consentType: consent })),
+    pullEquifax: true,
+    pullExperian: true,
+    pullTransUnion: true,
+    selectedCreditProvider: CREDIT_PROVIDER,
+  };
+}
+
+export const CREDIT_PROVIDER = "FactualData";
 
 export const AUS_ENGINES = opts([["FannieMaeDesktopUnderwriter", "Fannie Mae DU"], ["FreddieMacLoanProductAdvisor", "Freddie Mac LPA"]]);
