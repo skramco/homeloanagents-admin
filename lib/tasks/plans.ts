@@ -17,6 +17,7 @@ import { completionBlocker, type Checklist, type ComputedTask } from "./engine";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./map";
 import { NA_APPROVERS, ROLE_PEOPLE } from "./people";
 import { recordBotDone, tasksDb, type BotSettings } from "./store";
+import { STAGE_TEMPLATE, stageMoveBot } from "./stage-move";
 
 export type PlanStep = { method: "GET" | "POST" | "PUT" | "PATCH"; path: string; body?: unknown; why: string };
 export type Proposal = { summary: string; steps: PlanStep[]; completesTask: boolean };
@@ -121,6 +122,27 @@ export async function proposeOne(loanRef: string, env: VestaEnv, x: ComputedTask
   return null;
 }
 
+/**
+ * A plan to move the loan to another Vesta stage, when a person asks for it from the loan page.
+ * The bot that owns the target stage writes it; a person OKs it in Inbox, Bot plans.
+ */
+export async function proposeStageMove(loanRef: string, env: VestaEnv, from: string | null, to: string, bots: Map<string, BotSettings>, by: string): Promise<string | null> {
+  const botId = stageMoveBot(to);
+  if (!botId) return "A bot can't move a loan to that stage. Do it in Vesta.";
+  const b = bots.get(botId);
+  const name = BOT_BY_ID.get(botId)?.name ?? botId;
+  if (!botPlans(b, env)) return `Switch on the ${name} bot, set it to act after a person's OK, and give it a ${env.toUpperCase()} Vesta user first (Bots page).`;
+  const vestaId = encodeURIComponent(loanRef.replace(/^v-/, ""));
+  const plan: Proposal = {
+    summary: `Move the loan in Vesta from ${from ?? "its current stage"} to ${to}. This changes the stage only; tasks are still marked done on the loan page.`,
+    steps: [{ method: "PUT", path: `/loans/${vestaId}/loan-stage`, body: { loanStageTemplateName: to }, why: `Sets the Vesta stage to ${to}.` }],
+    completesTask: false,
+  };
+  const r = await getSupabaseAdmin().from("bot_plans").insert(planRow(loanRef, env, STAGE_TEMPLATE, b!, plan, by));
+  if (r.error) return r.error.code === "23505" ? "This loan already has a stage move waiting in Inbox, Bot plans." : missingTable(r.error) ? "Run the Supabase migration 20261130020000_task_completion.sql first." : r.error.message;
+  return null;
+}
+
 export async function loadPlans(opts: { open?: boolean; loanRef?: string; limit?: number } = {}): Promise<{ available: boolean; plans: BotPlan[] }> {
   const db = await tasksDb();
   if (!db.ok) return { available: false, plans: [] };
@@ -137,6 +159,7 @@ export async function loadPlans(opts: { open?: boolean; loanRef?: string; limit?
 export function canApprove(person: string, plan: Pick<BotPlan, "template_id" | "vesta_env">): boolean {
   if (plan.vesta_env === "prod") return person === "Mark";
   if ((NA_APPROVERS as string[]).includes(person)) return true;
+  if (plan.template_id === STAGE_TEMPLATE) return (ROLE_PEOPLE.processor as string[]).includes(person);
   const role = TEMPLATE_BY_ID.get(plan.template_id)?.human_role;
   return Boolean(role && (ROLE_PEOPLE[role] as string[] | undefined)?.includes(person));
 }
@@ -173,8 +196,9 @@ export async function approveAndRun(args: { id: string; person: string; checklis
     return { ok: false, message: "This plan is more than a day old, so it expired. The bot will write a fresh one." };
   }
   // The loan may have moved since the plan was written.
-  const x = (await args.checklist(plan.loan_ref)).byId.get(plan.template_id);
-  const stale = !x ? "This task isn't on the loan's checklist any more." : ["done", "waived", "not_applicable"].includes(x.status) ? "This task is already closed." : completionBlocker(x);
+  const stageMove = plan.template_id === STAGE_TEMPLATE;
+  const x = stageMove ? null : (await args.checklist(plan.loan_ref)).byId.get(plan.template_id);
+  const stale = stageMove ? null : !x ? "This task isn't on the loan's checklist any more." : ["done", "waived", "not_applicable"].includes(x.status) ? "This task is already closed." : completionBlocker(x);
   const bot = args.bots.get(plan.bot);
   const changed = vestaUserFor(bot, plan.vesta_env)?.id !== plan.acting_vesta_user ? "The bot's Vesta user changed since this plan was written." : null;
   const why = stale ?? changed ?? plan.steps.map((st) => botCallBlocker(bot, st.method, st.path, plan.vesta_env)).find(Boolean) ?? null;
@@ -199,5 +223,6 @@ export async function approveAndRun(args: { id: string; person: string; checklis
     const err = await recordBotDone(plan.loan_ref, plan.template_id, { id: plan.bot, name: BOT_BY_ID.get(plan.bot)?.name ?? plan.bot }, { id: plan.acting_vesta_user!, name: plan.acting_vesta_user_name }, `Bot plan ${plan.id.slice(0, 8)}, approved by ${args.person}`);
     if (err) return { ok: true, message: `Done in Vesta, but the task couldn't be updated: ${err}` };
   }
+  if (stageMove) return allOk ? { ok: true, message: "Done. The loan moved in Vesta; reload the loan page to see it." } : { ok: false, message: `Step ${results.length} failed: ${results.at(-1)?.error ?? "unknown error"}` };
   return allOk ? { ok: true, message: plan.completes_task ? "Done. The bot finished the task." : "Done. Check the result, then mark the task done." } : { ok: false, message: `Step ${results.length} failed: ${results.at(-1)?.error ?? "unknown error"}` };
 }

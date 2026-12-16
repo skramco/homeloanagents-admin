@@ -42,6 +42,13 @@ export function matchStage(name: string | null | undefined): { index: number; of
   return { index: -1, offPath: null };
 }
 
+/** Each task phase counts toward the first stage that lists it: phase → index in VESTA_STAGES. */
+export function phaseOwner(): Map<string, number> {
+  const owner = new Map<string, number>();
+  VESTA_STAGES.forEach((v, i) => v.phases.forEach((p) => owner.has(p) || owner.set(p, i)));
+  return owner;
+}
+
 export type StageProgress = {
   stage: VestaStage;
   total: number;
@@ -58,9 +65,7 @@ export type StageProgress = {
 export function stageProgress(tasks: ComputedTask[], vestaStageName: string | null | undefined): { stages: StageProgress[]; current: number; offPath: string | null } {
   const { index: current, offPath } = matchStage(vestaStageName);
   const live = tasks.filter((x) => x.status !== "not_applicable");
-  // Each phase counts toward the first stage that lists it.
-  const owner = new Map<string, number>();
-  VESTA_STAGES.forEach((v, i) => v.phases.forEach((p) => owner.has(p) || owner.set(p, i)));
+  const owner = phaseOwner();
   const stages = VESTA_STAGES.map((stage, i): StageProgress => {
     const mine = live.filter((x) => owner.get(x.t.phase) === i);
     const open = mine.filter((x) => !CLEARED.includes(x.status));

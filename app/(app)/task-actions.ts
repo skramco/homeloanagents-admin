@@ -3,12 +3,14 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
-import { buildChecklist, completionBlocker, MANUAL_STATUSES, signoffRoles, type TaskSettings, type TaskStatus } from "@/lib/tasks/engine";
+import { buildChecklist, CLEARED, completionBlocker, MANUAL_STATUSES, signoffRoles, type Signoff, type TaskSettings, type TaskStatus } from "@/lib/tasks/engine";
 import { applyOverrides, emptyFacts, type DateKey, type FactOverrides } from "@/lib/tasks/facts";
 import { BOTS, TEMPLATE_BY_ID, type LoanType } from "@/lib/tasks/map";
 import { NA_APPROVERS, OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
 import { isVestaUserId } from "@/lib/tasks/bot-vesta";
-import { approveAndRun, proposeOne, rejectPlan, type BotPlan } from "@/lib/tasks/plans";
+import { approveAndRun, proposeOne, proposeStageMove, rejectPlan, type BotPlan } from "@/lib/tasks/plans";
+import { phaseOwner, VESTA_STAGES } from "@/lib/tasks/stages";
+import { canRunStageTest } from "@/lib/tasks/stage-move";
 import { BAR, levelOf, loadLadder, loadScores, planKey, qualifies, setLevel, stepBack, type Level } from "@/lib/autonomy";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { currentVestaEnv } from "@/lib/vesta/config";
@@ -248,6 +250,77 @@ export async function proposePlanAction(loanRef: string, templateId: string): Pr
   const r = await proposeOne(loanRef, env, x, bots.get(t.owner_bot), me);
   revalidatePath("/inbox");
   return done(loanRef, r, "The bot wrote its plan. Review it in Inbox, Bot plans.");
+}
+
+/** A person asks the bot that owns the target stage to plan moving the loan there in Vesta. */
+export async function proposeStageMoveAction(loanRef: string, from: string | null, to: string): Promise<ActionResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (!/^v-/.test(loanRef)) return { ok: false, error: "Only Vesta loans have stages." };
+  if (!to.trim() || to.length > 80) return { ok: false, error: "Pick a stage." };
+  const [bots, env] = await Promise.all([loadBotSettings(), currentVestaEnv()]);
+  const r = await proposeStageMove(loanRef, env, from, to.trim(), bots, me);
+  revalidatePath("/inbox");
+  return done(loanRef, r, `The bot wrote its plan to move the loan to ${to.trim()}. OK it in Inbox, Bot plans.`);
+}
+
+/**
+ * BETA testing only: marks every open task of one Vesta stage done, and records test sign-offs
+ * where a task needs them, so a test loan can be walked through the whole process without
+ * clicking each task. Tasks are done in dependency order; a task still blocked by an earlier
+ * stage is left open and counted. Every change is logged as a test run.
+ */
+export async function finishStageForTestAction(loanRef: string, stageIndex: number): Promise<ActionResult> {
+  const me = await who();
+  const env = await currentVestaEnv();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  if (env !== "beta") return { ok: false, error: "This test shortcut only works on BETA." };
+  if (!canRunStageTest(me, env)) return { ok: false, error: `Only ${NA_APPROVERS.join(" or ")} can use the test shortcut.` };
+  const stage = VESTA_STAGES[stageIndex];
+  if (!stage) return { ok: false, error: "Unknown stage." };
+  const owner = phaseOwner();
+  const evidence = `BETA test run by ${me}`;
+  let marked = 0;
+  let left: string[] = [];
+  for (let round = 0; round < 15; round++) {
+    const { checklist } = await current(loanRef);
+    const open = checklist.tasks.filter((x) => owner.get(x.t.phase) === stageIndex && !CLEARED.includes(x.status));
+    const ready = open.filter((x) => !completionBlocker(x));
+    left = open.filter((x) => completionBlocker(x)).map((x) => x.t.id);
+    if (!ready.length) break;
+    const at = new Date().toISOString();
+    for (let i = 0; i < ready.length; i += 10) {
+      const errs = await Promise.all(
+        ready.slice(i, i + 10).map((x) => {
+          const t = x.t;
+          const need = t.id === "FN-04" ? 2 : t.human_required === "required" ? 1 : 0;
+          const role = signoffRoles(t)[0] ?? "test";
+          const signoffs: Signoff[] = Array.from({ length: need }, (_, n) => ({ by: `BETA test ${n + 1}`, role, at, name: me, note: "BETA test run" }));
+          return recordTask(
+            loanRef,
+            t.id,
+            {
+              manual_status: "done",
+              completed_at: at,
+              completed_by: me,
+              completed_by_kind: "person",
+              completed_via: "outside_vesta",
+              acting_vesta_user: null,
+              evidence_ref: evidence,
+              reopened_reason: null,
+              ...(need ? { human_signoffs: signoffs, human_signoff_by: signoffs.at(-1)!.by, human_signoff_at: at } : {}),
+            } as never,
+            { kind: "status", actor: me, detail: { to: "done", evidence, done_by: "person", via: "outside_vesta", test_run: true, stage: stage.name, ...(need ? { test_signoffs: need } : {}) } },
+          );
+        }),
+      );
+      const err = errs.find(Boolean);
+      if (err) return { ok: false, error: `Stopped after ${marked} tasks: ${err}` };
+      marked += Math.min(10, ready.length - i);
+    }
+  }
+  revalidatePath("/");
+  return done(loanRef, null, `${stage.name}: marked ${marked} task${marked === 1 ? "" : "s"} done for the test.${left.length ? ` ${left.length} still wait on earlier stages (${left.slice(0, 5).join(", ")}${left.length > 5 ? ", …" : ""}).` : ""}`);
 }
 
 /** OKs several plans of the same kind; each still runs and is logged on its own. */
