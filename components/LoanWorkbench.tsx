@@ -7,11 +7,13 @@ import { CLEARED, STATUS_LABEL, dueText } from "@/lib/tasks/engine";
 import { phaseOwner } from "@/lib/tasks/stages";
 import { ALWAYS_RULE, TASK_ACTIONS, canAlways } from "@/lib/tasks/task-kinds";
 import type { WelcomeRow } from "@/lib/welcome-run";
-import { finishStageForTestAction } from "@/app/(app)/task-actions";
+import { finishStageForTestAction, signOffTask } from "@/app/(app)/task-actions";
+import { signoffRoles } from "@/lib/tasks/engine";
+import { OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
 import { botCheckAction, doTaskAction, doneWithNoteAction, recordOutsideDeliveryAction, setAlwaysAction, skipWithNoteAction, type OutsideMethod } from "@/app/(app)/do-actions";
 import type { BotCheck } from "@/lib/tasks/bot-check";
 import { stepsFor } from "@/lib/tasks/task-steps";
-import { BOT_BY_ID } from "@/lib/tasks/map";
+import { BOT_BY_ID, ROLE_LABEL } from "@/lib/tasks/map";
 import type { Draft } from "@/lib/drafts";
 import { LoanDraftCard, type SendInfo } from "./DraftQueue";
 import { runPricingAction } from "@/app/(app)/welcome-actions";
@@ -217,6 +219,12 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
   const blockers = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
   const blocked = blockers.length > 0;
   const always = p.always.includes(t.id);
+  // Sign-off: the work is done but the task waits on the person who must sign off (e.g. Mark as MLO).
+  const awaiting = x.needsSignoff && !x.signedOff && Boolean(x.doneBy) && !cleared;
+  const signers = signoffRoles(t).map((r) => `${ROLE_LABEL[r] ?? r}${ROLE_PEOPLE[r]?.length ? ` (${ROLE_PEOPLE[r].join(" or ")})` : ""}`).join(" or ");
+  const signRole = x.row.signoffs.some((s) => s.by === p.viewer) ? null : signoffRoles(t).find((r) => (ROLE_PEOPLE[r] as string[] | undefined)?.includes(p.viewer)) ?? null;
+  const outside = signRole ? OUTSIDE_ROLES.has(signRole) : false;
+  const [signer, setSigner] = useState("");
   const doIt = () => {
     if (!a) return;
     if (a.kind === "compliance" || a.kind === "delivery") run(() => doTaskAction(p.loanRef, t.id));
@@ -228,43 +236,49 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
   return (
     <div id={`task-${t.id}`} className={`task ${open ? "open" : ""}`}>
       <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "10px 16px" }}>
-        <span><span className={`pill ${TONE[x.status]}`}>{always && !cleared ? "Bot does it" : STATUS_LABEL[x.status]}</span></span>
+        <span><span className={`pill ${awaiting ? "attention" : TONE[x.status]}`}>{awaiting ? "Needs sign-off" : always && !cleared ? "Bot does it" : STATUS_LABEL[x.status]}</span></span>
         <button type="button" onClick={onToggle} aria-expanded={open} style={{ background: "none", border: 0, padding: 0, textAlign: "left", font: "inherit", color: "var(--text)", cursor: "pointer", minWidth: 0 }}>
           <span style={{ fontWeight: 600 }}>{t.task}</span>
           <span className="small muted" style={{ display: "block" }}>
             {blocked && !cleared ? `Waiting on ${blockers.join(", ")} · ` : ""}
             {cleared ? (x.completedAt ? `Done ${fmt(x.completedAt)}` : STATUS_LABEL[x.status]) : <span className={x.late ? "late-text" : x.atRisk ? "risk-text" : ""}>{dueText(x)}{x.dueDate ? ` (${fmt(x.dueDate)})` : ""}</span>}
-            {x.needsSignoff && !x.signedOff && !cleared ? " · needs sign-off" : ""}
+            {awaiting ? <> · <strong>Work done by {x.doneBy!.who}. Waiting on sign-off from {signers}.</strong></> : x.needsSignoff && !x.signedOff && !cleared ? ` · sign-off by ${signers}` : ""}
             {draft && !cleared ? <> · <span style={{ color: "#7A4A00", fontWeight: 600 }}>email drafted, waiting to send</span></> : null}
             <span className="mono task-id" style={{ marginLeft: 6 }}>{t.id}</span>
           </span>
         </button>
         <span className="btn-row" style={{ gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
-          {!cleared && draft ? (
+          {awaiting && signRole ? (
+            <>
+              {outside ? <input className="input" style={{ minHeight: 36, width: 200 }} placeholder={`Name of the ${(ROLE_LABEL[signRole] ?? signRole).toLowerCase()}`} value={signer} onChange={(e) => setSigner(e.target.value)} /> : null}
+              <button type="button" className="btn primary" disabled={pending || (outside && !signer.trim())} onClick={() => run(() => signOffTask(p.loanRef, t.id, signer, ""))}>{outside ? `Record ${(ROLE_LABEL[signRole] ?? signRole).toLowerCase()} sign-off` : `Sign off as ${ROLE_LABEL[signRole] ?? signRole}`}</button>
+            </>
+          ) : awaiting ? <span className="small muted">Waiting on {signers}</span> : null}
+          {!cleared && !awaiting && draft ? (
             <button type="button" className="btn primary" onClick={() => onDraft(draft.id)} title="The bot drafted this email. Review it and send it.">Review email</button>
           ) : null}
-          {!cleared && !a ? (
+          {!cleared && !awaiting && !a ? (
             <button type="button" className="btn primary" disabled={checking || pending} title={`The ${botName} bot reads the Vesta loan, tells you what's done or missing, and drafts the note. Nothing changes until you save it.`} onClick={askBot}>{checking ? <><span className="spinner" aria-hidden /> Checking Vesta…</> : "Ask the bot"}</button>
           ) : null}
-          {!cleared && doLabel ? (
+          {!cleared && !awaiting && doLabel ? (
             <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
           ) : null}
-          {!cleared && !a?.selfCompletes ? (
+          {!cleared && !awaiting && !a?.selfCompletes ? (
             <button type="button" className="btn" disabled={pending || blocked} aria-expanded={noting} title={blocked ? `Waiting on ${blockers.join(", ")}` : "Writes what you did as a note on the Vesta loan, then closes the task"} onClick={() => setNoting(!noting)}>Done</button>
           ) : null}
-          {!cleared && a?.canSkip ? (
+          {!cleared && !awaiting && a?.canSkip ? (
             <button type="button" className="btn" disabled={pending} title="Closes the task with a note on the Vesta loan" onClick={() => run(() => skipWithNoteAction(p.loanRef, t.id, `${a.canSkip}${p.program ? ` (${p.program})` : ""}`))}>{a.canSkip}</button>
           ) : null}
           {canAlways(t.id) ? <AlwaysSwitch id={t.id} p={p} on={always} /> : null}
         </span>
       </div>
       {check && !cleared ? <CheckResult c={check} bot={botName} onClose={() => setCheck(null)} /> : null}
-      {noting && !cleared ? (
+      {noting && !cleared && !awaiting ? (
         <div className="btn-row" style={{ alignItems: "center", padding: "0 16px 10px" }}>
           <textarea className="input" rows={2} style={{ flex: "1 1 360px" }} autoFocus placeholder={`What did you do or check? Proof: ${t.output}`} value={what} onChange={(e) => setWhat(e.target.value)} />
           <WriteIt loanRef={p.loanRef} about={{ templateId: t.id }} text={what} onText={setWhat} />
-          <button type="button" className="btn primary" disabled={pending || !what.trim() || /\[[^\]]+\]/.test(what)} title={/\[[^\]]+\]/.test(what) ? "Fill in the [blanks] first" : undefined} onClick={() => run(() => doneWithNoteAction(p.loanRef, t.id, what), () => { setNoting(false); setWhat(""); setCheck(null); })}>Save note in Vesta and close</button>
-          <span className="small muted">Goes on the Vesta loan as a note. The task closes only if Vesta saves it.</span>
+          <button type="button" className="btn primary" disabled={pending || !what.trim() || /\[[^\]]+\]/.test(what)} title={/\[[^\]]+\]/.test(what) ? "Fill in the [blanks] first" : undefined} onClick={() => run(() => doneWithNoteAction(p.loanRef, t.id, what), () => { setNoting(false); setWhat(""); setCheck(null); })}>{x.needsSignoff && !x.signedOff && signRole && !outside ? `Save note in Vesta, sign off as ${ROLE_LABEL[signRole] ?? signRole} and close` : "Save note in Vesta and close"}</button>
+          <span className="small muted">Goes on the Vesta loan as a note. The task closes only if Vesta saves it{x.needsSignoff && !x.signedOff && !(signRole && !outside) ? `, and then waits on sign-off from ${signers}` : ""}.</span>
         </div>
       ) : null}
       {msg ? <div style={{ padding: "0 16px 8px" }}><Note m={msg} /></div> : null}

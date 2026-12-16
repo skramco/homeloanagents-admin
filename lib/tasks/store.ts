@@ -302,6 +302,13 @@ export async function recordTask(loanRef: string, templateId: string, patch: Par
   return null;
 }
 
+/** One more line in the task's append-only log. */
+export async function recordTaskEvent(loanRef: string, templateId: string, event: { kind: string; actor: string; detail: Record<string, unknown> }): Promise<void> {
+  const db = await tasksDb();
+  if (!db.ok) return;
+  await getSupabaseAdmin().from("loan_task_events").insert({ loan_ref: loanRef, template_id: templateId, ...event });
+}
+
 /**
  * Records that a bot did a task's work through the Vesta API, acting as a Vesta user (x-userId).
  * Vesta shows only that user, so this row and its event are the record of what the bot did.

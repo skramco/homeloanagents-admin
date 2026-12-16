@@ -62,3 +62,12 @@ test("the bot's proof must be lines of the Vesta snapshot, and its note can't ad
   assert.ok(made.why);
   assert.equal(keywordCheck({ task: "Order title commitment", output: "Title order" }, lines, "x").found[0], "document: Title commitment (Accepted)");
 });
+
+test("tasks that need a sign-off say who signs, and that Done signs off when it's you", () => {
+  const last = stepsFor("SU-03").at(-1)!;
+  assert.match(last, /^Sign-off: MLO \(Mark\)/);
+  assert.match(last, /Done signs off/);
+  assert.ok(!stepsFor("SU-03").join(" ").includes("Compliance signs off"));
+  assert.match(stepsFor("FN-04").at(-1)!, /two different people/);
+  assert.ok(!stepsFor("PR-31").some((s) => s.startsWith("Sign-off")));
+});
