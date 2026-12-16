@@ -90,3 +90,12 @@ test("a Mux playback ID wins over WELCOME_VIDEO_URL", () => {
   assert.match(v.thumbnail!, /^https:\/\/image\.mux\.com\/a4nOgmxGWg6gULfcBbAa00gXyfcwPnAFldF8RdsNyk8M\/animated\.gif/);
   delete process.env.WELCOME_VIDEO_MUX_PLAYBACK_ID;
 });
+
+test("a one-unit home with no unit count gets 1 unit; multi-unit homes and set counts are left alone", async () => {
+  const { unitsToFill } = await import("../lib/welcome-state");
+  assert.equal(unitsToFill({ subjectProperty: { propertyType: "SingleFamily", numberOfUnits: null } }), 1);
+  assert.equal(unitsToFill({ subjectProperty: { propertyType: "Condominium" } }), 1);
+  assert.equal(unitsToFill({ subjectProperty: { propertyType: "TwoToFourUnitProperty", numberOfUnits: null } }), null);
+  assert.equal(unitsToFill({ subjectProperty: { propertyType: "SingleFamily", numberOfUnits: 1 } }), null);
+  assert.equal(unitsToFill({}), null);
+});

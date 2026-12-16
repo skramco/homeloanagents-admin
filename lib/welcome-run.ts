@@ -16,7 +16,7 @@ import { loadBotSettings } from "./tasks/store";
 import { draftsForContexts, contextsFor, type Json } from "./drafts";
 import { saveDrafts, loadStoredDrafts } from "./draft-store";
 import { fetchQuotes, waitForJob, type Quote } from "./pricing";
-import { estimateDti, fromVesta, loadWelcome, missingFields, saveWelcome, type Applied, type Answers, type WelcomeState } from "./welcome-state";
+import { estimateDti, fromVesta, loadWelcome, unitsToFill, missingFields, saveWelcome, type Applied, type Answers, type WelcomeState } from "./welcome-state";
 import { detailsDraftId, summaryDraftId, welcomeDraftId } from "./welcome";
 
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -94,7 +94,7 @@ async function bot(id: string) {
   return b;
 }
 
-/** Writes the borrower's answers that pricing needs onto the Vesta loan: citizenship and occupancy. */
+/** Writes what pricing needs onto the Vesta loan: the borrower's citizenship and occupancy, and 1 unit for a one-unit home when Vesta has none. */
 export async function saveAnswersToVesta(env: VestaEnv, vestaId: string, person: string): Promise<{ ok: boolean; message: string }> {
   const [vLoan, states, b] = await Promise.all([liveLoan(env, vestaId), loadWelcome(env, [vestaId]), bot(INTAKE_BOT)]);
   const a = states.get(vestaId.toLowerCase())?.answers ?? {};
@@ -105,7 +105,13 @@ export async function saveAnswersToVesta(env: VestaEnv, vestaId: string, person:
   const calls: { method: "PATCH"; path: string; body: Json; what: string }[] = [];
   if (a.citizenship && !have.citizenship && typeof borrower?.id === "string")
     calls.push({ method: "PATCH", path: `/loans/${encodeURIComponent(vestaId)}/borrowers/${encodeURIComponent(borrower.id)}`, body: { citizenshipType: a.citizenship }, what: "citizenship" });
-  if (a.occupancy && !have.occupancy) calls.push({ method: "PATCH", path: `/loans/${encodeURIComponent(vestaId)}/subject-property`, body: { intendedUsageType: a.occupancy }, what: "occupancy" });
+  const units = unitsToFill(vLoan);
+  const property: Json = {
+    ...(a.occupancy && !have.occupancy ? { intendedUsageType: a.occupancy } : {}),
+    ...(units ? { numberOfUnits: units } : {}),
+  };
+  if (Object.keys(property).length)
+    calls.push({ method: "PATCH", path: `/loans/${encodeURIComponent(vestaId)}/subject-property`, body: property, what: [property.intendedUsageType ? "occupancy" : "", units ? "number of units" : ""].filter(Boolean).join(" and ") });
   if (!calls.length) return { ok: true, message: "Vesta already has these answers." };
   const done: string[] = [];
   for (const c of calls) {
@@ -126,6 +132,9 @@ export async function runPricing(env: VestaEnv, vestaId: string, person: string)
   const a = states.get(vestaId.toLowerCase())?.answers ?? {};
   const v = fromVesta(vLoan);
   if (!v.citizenship) return { ok: false, message: a.citizenship ? "Save the borrower's answers to Vesta first: pricing needs citizenship on the loan." : "Pricing needs the borrower's citizenship. Send the details email first." };
+  if (unitsToFill(vLoan)) return { ok: false, message: "Click Save answers to Vesta first: pricing needs the number of units on the loan." };
+  const prop = (vLoan.subjectProperty ?? {}) as Json;
+  if (!((prop.numberOfUnits as number) > 0)) return { ok: false, message: "Pricing needs the number of units on the loan. Set it in Vesta (Subject property)." };
   const creditScore = v.creditScore ?? a.creditScore ?? null;
   const dti = estimateDti(vLoan, a);
   if (!creditScore) return { ok: false, message: "Pricing needs a credit score (or the borrower's estimate)." };

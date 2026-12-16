@@ -39,6 +39,21 @@ export function fromVesta(vLoan: Json): Answers {
   };
 }
 
+/** Vesta property types that are always one unit. */
+const ONE_UNIT_TYPES = new Set(["SingleFamily", "Condominium", "Cooperative", "ManufacturedHome", "PlannedUnitDevelopment", "Condotel"]);
+
+/**
+ * The unit count to write onto the loan when Vesta has none: 1 for a one-unit property type.
+ * Optimal Blue rejects pricing without it ("Value cannot be null. (Parameter 'req.NumberOfUnits')"),
+ * and loans from the apply portal leave it blank. Two-to-four unit and multifamily stay for a person.
+ */
+export function unitsToFill(vLoan: Json): number | null {
+  const prop = isObj(vLoan.subjectProperty) ? vLoan.subjectProperty : {};
+  if ((num(prop.numberOfUnits) ?? 0) > 0) return null;
+  const type = str(prop.propertyType);
+  return type && ONE_UNIT_TYPES.has(type) ? 1 : null;
+}
+
 /** Fields still needed to price: missing from Vesta and not answered yet. */
 export function missingFields(vLoan: Json, answers: Answers = {}): FieldId[] {
   const have = { ...fromVesta(vLoan), ...answers };
