@@ -213,7 +213,9 @@ export function factsFromVestaLoan(loan: Json): LoanFacts {
   for (const k of ["loanType", "state", "occupancy"]) f.from[k] = "vesta";
 
   setDate("file_created_at", loan.fileCreatedDate ?? loan.createdAt);
-  setDate("application_date", loan.loanApplicationDate);
+  // Retail loans: Vesta sets the TRID-triggered date once all six application items are in.
+  // loanApplicationDate is only for wholesale and correspondent loans (Vesta's spec).
+  setDate("application_date", loan.loanApplicationDate ?? loan.tridTriggeredDate);
   setDate("le_delivered_at", loan.firstLoanEstimateDeliverySentDate);
   setDate("le_received_at", loan.initialLoanEstimateReceivedDate);
   setDate("le_latest_sent_at", loan.latestLoanEstimateDeliverySentDate);

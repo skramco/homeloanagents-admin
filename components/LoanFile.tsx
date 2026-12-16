@@ -14,9 +14,11 @@ import { Timeline } from "./LoanTimeline";
 import { VestaDetails } from "./VestaDetails";
 import type { VestaLoanDetail } from "@/lib/vesta/loan";
 import { LoanTasks, type LoanTasksProps } from "./tasks/LoanTasks";
+import { WorkLoan, type WorkLoanProps } from "./WorkLoan";
 
-type Tab = "tasks" | "timeline" | "vesta" | "overview";
+type Tab = "work" | "tasks" | "timeline" | "vesta" | "overview";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "work", label: "Work the loan" },
   { id: "tasks", label: "Tasks" },
   { id: "timeline", label: "Bots & timeline" },
   { id: "vesta", label: "Vesta details" },
@@ -70,9 +72,9 @@ function OwnerPicker({ loanId, a, owners }: { loanId: string; a: LoanAging; owne
   );
 }
 
-export function LoanFile({ loan: l, vesta, timeline, tasks, aging, history, owners, trackingNote }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null }) {
-  const [tab, setTab] = useState<Tab>(tasks ? "tasks" : "timeline");
-  const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "tasks" || tasks));
+export function LoanFile({ loan: l, vesta, timeline, tasks, work, aging, history, owners, trackingNote }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; work?: WorkLoanProps | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null }) {
+  const [tab, setTab] = useState<Tab>(work ? "work" : tasks ? "tasks" : "timeline");
+  const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "tasks" || tasks) && (t.id !== "work" || work));
   const consents = [
     { label: "AI disclosure", ok: l.consent.aiDisclosure },
     { label: "TCPA consent (calls + texts)", ok: l.consent.tcpa },
@@ -168,6 +170,7 @@ export function LoanFile({ loan: l, vesta, timeline, tasks, aging, history, owne
             ))}
           </div>
 
+          {tab === "work" && work ? <WorkLoan {...work} /> : null}
           {tab === "tasks" && tasks ? <LoanTasks {...tasks} /> : null}
           {tab === "vesta" && vesta ? <VestaDetails d={vesta} /> : null}
 

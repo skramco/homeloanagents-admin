@@ -13,7 +13,9 @@ import { loadTargets } from "@/lib/tasks/targets";
 import { ROLES } from "@/lib/sample-data";
 import { after } from "next/server";
 import { saveCachedDetail } from "@/lib/vesta/loan-cache";
-import { currentStageName } from "@/lib/tasks/stage-move";
+import { currentStageName, stageMoveOptions } from "@/lib/tasks/stage-move";
+import { readWorkData } from "@/lib/vesta/work";
+import { vestaLoanUrl } from "@/lib/tasks/vesta-actions";
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -55,6 +57,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       vesta={vesta}
       timeline={timeline}
       tasks={tasks}
+      work={raw ? { data: readWorkData(vestaId, raw as Record<string, unknown>), stageName: liveStage, stageOptions: stageMoveOptions(raw as Record<string, unknown>, liveStage), env, vestaUrl: vestaLoanUrl(env, vestaId) } : null}
       aging={aging}
       history={history}
       owners={ROLES}
