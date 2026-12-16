@@ -64,6 +64,8 @@ export type LoanTasksProps = {
   canSetAlways: boolean;
   isMark: boolean;
   env: string;
+  /** The loan's program name, for notes like "AUS not needed for this product". */
+  program: string | null;
 };
 
 export const TONE: Record<TaskStatus, string> = {

@@ -122,3 +122,23 @@ export async function doneWithNoteAction(loanRef: string, templateId: string, wh
   if (err) return { ok: false, error: `The note is on the Vesta loan, but the task couldn't be closed here: ${err}` };
   return { ok: true, note: x.needsSignoff ? `Note saved in Vesta. It still needs sign-off from: ${signoffRoles(t).join(" or ")}.` : "Note saved in Vesta and the task is done." };
 }
+
+/** "Not needed for this product" (e.g. AUS on a product without one): a note on the Vesta loan, then the task is not applicable. */
+export async function skipWithNoteAction(loanRef: string, templateId: string, why: string): Promise<DoResult> {
+  const me = await who();
+  if (!me) return { ok: false, error: "Your session ended. Sign in again." };
+  const a = TASK_ACTIONS[templateId];
+  const t = TEMPLATE_BY_ID.get(templateId);
+  if (!a?.canSkip || !t) return { ok: false, error: "This task can't be skipped from here." };
+  const reason = why.trim() || a.canSkip;
+  const note = await postNote(me, loanRef, `Not needed: ${t.task}\n${reason}`, { templateId });
+  if (!note.ok) return { ok: false, error: `Vesta didn't save the note, so the task stays open: ${note.error}` };
+  const err = await recordTask(
+    loanRef,
+    templateId,
+    { manual_status: "not_applicable", na_reason: reason.slice(0, 300), na_by: me, reopened_reason: null },
+    { kind: "status", actor: me, detail: { to: "not_applicable", note: reason, vesta_note: note.id } },
+  );
+  revalidatePath(`/loans/${loanRef}`);
+  return err ? { ok: false, error: `The note is on the Vesta loan, but the task couldn't be closed here: ${err}` } : { ok: true, note: "Noted in Vesta. The task is marked not needed." };
+}

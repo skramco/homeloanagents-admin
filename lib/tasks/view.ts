@@ -63,6 +63,7 @@ export async function loanTasksProps(loan: Loan, vLoan: Record<string, unknown> 
     alwaysBlocked: Object.fromEntries(ALWAYS_TASKS.map((id) => [id, autoBlocker(id, bots, venv)])),
     canSetAlways: venv === "prod" ? actor === "Mark" : (NA_APPROVERS as string[]).includes(actor),
     isMark: actor === "Mark",
+    program: loan.program && loan.program !== "Not set" ? loan.program : null,
     env: venv,
   };
 }

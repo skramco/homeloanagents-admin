@@ -8,7 +8,7 @@ import { phaseOwner } from "@/lib/tasks/stages";
 import { ALWAYS_RULE, TASK_ACTIONS, canAlways } from "@/lib/tasks/task-kinds";
 import type { WelcomeRow } from "@/lib/welcome-run";
 import { finishStageForTestAction } from "@/app/(app)/task-actions";
-import { doTaskAction, doneWithNoteAction, setAlwaysAction } from "@/app/(app)/do-actions";
+import { doTaskAction, doneWithNoteAction, setAlwaysAction, skipWithNoteAction } from "@/app/(app)/do-actions";
 import { runPricingAction } from "@/app/(app)/welcome-actions";
 import { FactsPanel, TaskDetail, TONE, StateDetails, type LoanTasksProps } from "./tasks/LoanTasks";
 import { Application, AusBox, CreditBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
@@ -201,6 +201,9 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
           ) : null}
           {!cleared && !a?.selfCompletes ? (
             <button type="button" className="btn" disabled={pending || blocked} aria-expanded={noting} title={blocked ? `Waiting on ${blockers.join(", ")}` : "Writes what you did as a note on the Vesta loan, then closes the task"} onClick={() => setNoting(!noting)}>Done</button>
+          ) : null}
+          {!cleared && a?.canSkip ? (
+            <button type="button" className="btn" disabled={pending} title="Closes the task with a note on the Vesta loan" onClick={() => run(() => skipWithNoteAction(p.loanRef, t.id, `${a.canSkip}${p.program ? ` (${p.program})` : ""}`))}>{a.canSkip}</button>
           ) : null}
           {canAlways(t.id) ? <AlwaysSwitch id={t.id} p={p} on={always} /> : null}
         </span>

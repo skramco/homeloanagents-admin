@@ -39,8 +39,8 @@ test("the BETA test shortcut is for Mark or Lorinn on BETA only", () => {
 import { ALWAYS_TASKS, TASK_ACTIONS, autoOn, canAlways } from "../lib/tasks/task-kinds";
 
 test("Always: internal bot work only (Mark, 2026-12-16 option A)", () => {
-  // AUS and compliance runs stay inside Vesta.
-  assert.ok(canAlways("SU-08"));
+  // Compliance runs stay inside Vesta. AUS depends on the product, so a person decides each loan.
+  assert.equal(canAlways("SU-08"), false);
   assert.ok(canAlways("DS-02"));
   assert.ok(canAlways("CT-03"));
   // Credit pulls, borrower consent and pricing (rate) always need a person's click.
@@ -49,8 +49,9 @@ test("Always: internal bot work only (Mark, 2026-12-16 option A)", () => {
   assert.equal(canAlways("SU-09"), false);
   assert.equal(canAlways("SU-01"), false);
   for (const id of ALWAYS_TASKS) assert.equal(TASK_ACTIONS[id].reach, "internal");
-  assert.ok(autoOn({ beta: ["SU-08"] }, "beta", "SU-08"));
-  assert.equal(autoOn({ beta: ["SU-08"] }, "prod", "SU-08"), false);
+  assert.ok(autoOn({ beta: ["DS-02"] }, "beta", "DS-02"));
+  assert.equal(autoOn({ beta: ["DS-02"] }, "prod", "DS-02"), false);
+  assert.equal(autoOn({ beta: ["SU-08"] }, "beta", "SU-08"), false);
   // A stored id that isn't allowed never turns on.
   assert.equal(autoOn({ beta: ["SU-06"] }, "beta", "SU-06"), false);
 });
