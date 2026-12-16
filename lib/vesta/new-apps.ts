@@ -26,7 +26,8 @@ const idOf = (l: Loan) => l.id.replace(/^v-/, "").toLowerCase();
 
 export type NewAppsResult = { ok: boolean; checked: number; added: string[]; drafted: number; vestaCalls: number; error: string | null };
 
-export async function checkNewApplications(env: VestaEnv): Promise<NewAppsResult> {
+/** With `force` (the "Check now" button), every active loan among the 10 is redrafted, drafted today or not. */
+export async function checkNewApplications(env: VestaEnv, opts: { force?: boolean } = {}): Promise<NewAppsResult> {
   const recent = await loadVestaPipelineFor(env, { sort: { columnId: LAST_UPDATED_COLUMN(), direction: "Descending" }, limit: 10, maxPages: 1 });
   let vestaCalls = 1;
   if (recent.error) return { ok: false, checked: 0, added: [], drafted: 0, vestaCalls, error: recent.error };
@@ -34,7 +35,7 @@ export async function checkNewApplications(env: VestaEnv): Promise<NewAppsResult
   const known = new Set(meta?.ids ?? []);
   const stored = await loadStoredDrafts(env, recent.loans.map((l) => l.id));
   // New to the admin, or active but not drafted yet today (e.g. the drafter hasn't reached it).
-  const fresh = recent.loans.filter((l) => activeLoan(l) && (!known.has(idOf(l)) || (stored.available && !stored.loans.has(l.id))));
+  const fresh = recent.loans.filter((l) => activeLoan(l) && (opts.force || !known.has(idOf(l)) || (stored.available && !stored.loans.has(l.id))));
   if (!fresh.length) return { ok: true, checked: recent.loans.length, added: [], drafted: 0, vestaCalls, error: null };
 
   const saved = await saveHlaLoans(env, fresh);

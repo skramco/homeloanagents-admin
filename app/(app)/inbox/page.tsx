@@ -11,6 +11,7 @@ import { canApprove, loadPlans, type BotPlan } from "@/lib/tasks/plans";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
 import { STAGE_TEMPLATE, STAGE_TASK_LABEL } from "@/lib/tasks/stage-move";
 import { PlanQueue, type PlanView } from "@/components/tasks/PlanQueue";
+import { CheckNewApps } from "@/components/CheckNewApps";
 import { ArchiveList, type ListItem } from "@/components/ArchiveList";
 import { archivedOnly, loadHidden, type ArchivedRow } from "@/lib/archive";
 
@@ -136,5 +137,5 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
 
   const result = await buildDrafts(loans);
   const saved = await loadSavedReviews(result.drafts.map((d) => d.id));
-  return <DraftQueue result={result} saved={saved} send={sendInfo()} loanNames={loanNames} title="Inbox" intro={active.note} nav={nav} readiness={["Daily update", "Agent follow-up"]} empty="Nothing waiting to send." />;
+  return <DraftQueue result={result} saved={saved} send={sendInfo()} loanNames={loanNames} title="Inbox" intro={active.note} nav={<>{nav}<CheckNewApps /></>} readiness={["Daily update", "Agent follow-up"]} empty="Nothing waiting to send." />;
 }
