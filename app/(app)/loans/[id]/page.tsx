@@ -18,6 +18,20 @@ import { readWorkData } from "@/lib/vesta/work";
 import { vestaLoanUrl } from "@/lib/tasks/vesta-actions";
 import { loadWelcome } from "@/lib/welcome-state";
 import { rowFor, sentStates } from "@/lib/welcome-run";
+import { loadStoredDrafts } from "@/lib/draft-store";
+import { polishDrafts, type Draft } from "@/lib/drafts";
+import { reviewedIds } from "@/lib/reviews";
+import { sendInfo } from "@/lib/send";
+
+/** Today's drafted messages for this loan that nobody has approved or rejected yet. */
+async function waitingDrafts(env: Awaited<ReturnType<typeof currentVestaEnv>>, loanRef: string): Promise<Draft[]> {
+  const stored = await loadStoredDrafts(env, [loanRef]);
+  const mine = stored.drafts.filter((d) => d.loanId === loanRef);
+  if (!mine.length) return [];
+  const done = await reviewedIds(mine.map((d) => d.id));
+  if (!done) return [];
+  return polishDrafts(mine.filter((d) => !done.has(d.id)));
+}
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -30,11 +44,12 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
   const [{ raw, rawConditions, ...vesta }, env, session, targets] = await Promise.all([loadVestaLoanDetail(vestaId), currentVestaEnv(), verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value), loadTargets()]);
   // The loan page reads Vesta live anyway: keep the saved copy current so the drafter and sweep see it.
   if (raw && rawConditions) after(() => saveCachedDetail(env, vestaId, raw, rawConditions, loan.vestaUpdatedAt ?? null));
-  const [tracking, history, welcome, sent] = await Promise.all([
+  const [tracking, history, welcome, sent, drafts] = await Promise.all([
     loadTracking(env),
     loadStageHistory(env, vestaId),
     loadWelcome(env, [vestaId]).catch(() => new Map()),
     sentStates([loan.id]).catch(() => new Map()),
+    waitingDrafts(env, loan.id).catch(() => [] as Draft[]),
   ]);
   // The pricing task (SU-09) opens the welcome sequence's pricing card for this loan.
   const pricing = raw ? rowFor(loan, raw as Record<string, unknown>, welcome.get(vestaId.toLowerCase()) ?? {}, sent) : null;
@@ -72,6 +87,8 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       history={history}
       owners={ROLES}
       trackingNote={tracking.available ? null : tracking.why}
+      drafts={drafts}
+      send={sendInfo()}
     />
   );
 }

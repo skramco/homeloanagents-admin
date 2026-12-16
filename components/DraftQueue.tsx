@@ -392,3 +392,28 @@ export function DraftQueue({
     </div>
   );
 }
+
+/**
+ * One drafted message on the loan page, on the task it belongs to (Mark, 2026-12-16: "I don't know
+ * when I'm in the loan that I have an email that was auto-generated and that I need to send").
+ * Same card and same buttons as the Inbox; approving here sends it the same way.
+ */
+export function LoanDraftCard({ d, loanName, send }: { d: Draft; loanName: string; send: SendInfo }) {
+  const ws = useWorkspace();
+  const [draft, setDraft] = useState(d);
+  const [writing, setWriting] = useState(false);
+  if (ws.done[d.id]) return <span className="small" style={{ color: "var(--emerald-800)" }}>{ws.done[d.id]}</span>;
+  const onWrite = async () => {
+    setWriting(true);
+    try {
+      const r = await writeWithGrokNow([draft]);
+      if (r.ok && r.drafts[0]) setDraft(r.drafts[0]);
+      else if (!r.ok) ws.flash(r.error);
+    } catch (err) {
+      ws.flash(actionError(err));
+    } finally {
+      setWriting(false);
+    }
+  };
+  return <DraftCard key={draft.body} d={draft} loanName={loanName} send={send} saved writing={writing} onWrite={onWrite} />;
+}

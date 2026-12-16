@@ -19,8 +19,9 @@ test("title, escrow, closing agent and insurance tasks add a company to the loan
   for (const id of ["PR-02", "PR-03", "AL-02", "KY-03", "VA-03", "PR-20", "CT-13", "PR-22"]) assert.equal(TASK_ACTIONS[id].kind, "contact");
 });
 
-test("Always stays limited to the compliance runs; disclosures always need a click", () => {
-  assert.deepEqual([...ALWAYS_TASKS].sort(), ["CT-03", "DS-02"]);
+test("Always stays limited to compliance runs and delivery checks (read Vesta, write a note); disclosures always need a click", () => {
+  assert.deepEqual([...ALWAYS_TASKS].sort(), ["CT-03", "CT-08", "DS-02", "DS-04", "DS-05", "DS-06", "DS-07", "DS-09", "DS-10", "PR-23", "TX-03", "UW-07"]);
+  for (const id of ALWAYS_TASKS) assert.equal(TASK_ACTIONS[id].reach, "internal");
   assert.equal(TASK_ACTIONS["DS-03"].reach, "borrower");
   assert.equal(canAlways("DS-03"), false);
 });

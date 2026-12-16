@@ -110,3 +110,11 @@ export async function loadActivity(): Promise<Activity> {
   }
   return { available: true, byTask, lastSentByLoan, problems: problems.slice(0, 20) };
 }
+
+/** Which of these drafts a person already approved or rejected (for the loan page's "waiting to send"). */
+export async function reviewedIds(ids: string[]): Promise<Set<string> | null> {
+  if (!supabaseConfigured() || !ids.length) return supabaseConfigured() ? new Set() : null;
+  const r = await getSupabaseAdmin().from("outbound_messages").select("id").in("id", ids.slice(0, 200));
+  if (r.error) return null;
+  return new Set((r.data as { id: string }[]).map((x) => x.id));
+}
