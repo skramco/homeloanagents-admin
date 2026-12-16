@@ -7,7 +7,7 @@
  */
 
 import { emailKey, phoneKey } from "./support/match";
-import { supportMailbox } from "./support/gmail";
+import { SUPPORT_ADDRESS } from "./support/gmail";
 import { grokConfigured, stripFooter } from "./grok";
 import { emailHtml, emailText, transactionalFooterText } from "./email-template";
 
@@ -85,7 +85,9 @@ async function sendEmail(m: Outgoing): Promise<SendOutcome> {
       from: process.env.RESEND_FROM,
       to: [m.to],
       ...(m.cc ? { cc: [m.cc] } : {}),
-      reply_to: process.env.RESEND_REPLY_TO || supportMailbox(),
+      // Replies go to the support@ address (a Google group), never to the mailbox the inbox reads
+      // (SUPPORT_MAILBOX is a person's account that receives the group).
+      reply_to: process.env.RESEND_REPLY_TO?.trim() || SUPPORT_ADDRESS,
       subject: m.subject || "A note from HomeLoanAgents",
       text: finalText("email", m.body),
       html: emailHtml(m.subject || "A note from HomeLoanAgents", stripFooter(m.body)),
