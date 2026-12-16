@@ -29,7 +29,7 @@ export const TASK_TYPES: TaskType[] = ["Daily update", "Condition request", "Sup
 
 /** The borrower message a support reply answers. */
 export type Inbound = {
-  channel: "Email" | "Text";
+  channel: "Email" | "Text" | "Phone call";
   from: string;
   at: string;
   subject?: string;
@@ -128,16 +128,11 @@ export function openConditions(list: unknown): Json[] {
 /** Borrower asks from the loan's task checklist, at most 3, hard gates and late ones first. */
 export type TaskAsk = { id: string; text: string };
 
-function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAsk[] = [], welcome?: { env: VestaEnv; state: WelcomeState | undefined }): Draft[] {
-  const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
-  const first = str(borrower?.firstName) ?? loan.name.split(" ")[0] ?? "there";
-  const email = str(borrower?.emailAddress);
-  const noEmail: Pick<Draft, "monitor" | "note"> | null = email ? null : { monitor: "blocked", note: "No borrower email in Vesta, so this can't be sent." };
-  const owner = loan.owner;
-  const vestaId = loan.id.replace(/^v-/, "");
-  const drafts: Draft[] = [];
-
-  // Daily update, even when nothing changed.
+/**
+ * Where the loan is, what we need from the borrower and what's next, as the daily update says it
+ * (no greeting or sign-off). Also used for a status email a borrower asks for by phone.
+ */
+export function statusUpdateCore(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAsk[] = []): string {
   const stage = loan.stage;
   const next: string[] = [];
   const le = fmtDate(vLoan.loanEstimateNeedsToBeSentDate);
@@ -159,12 +154,24 @@ function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAs
   const also = asks.length
     ? `${details.length ? "Also needed" : "What we need from you"}:\n\n${asks.map((a) => `- ${a.text}`).join("\n")}`
     : "";
-  const body =
-    `Hi ${first},\n\nHere's your loan update for ${today()}.\n\n` +
+  return (
     `Where you are: ${STAGE_PLAIN[stage] ?? STAGES[stage]}\n\n` +
     [needs, also].filter(Boolean).join("\n\n") + "\n\n" +
-    (next.length ? `What's next: ${next.join(" ")}\n\n` : "What's next: we'll update you as soon as anything moves.\n\n") +
-    SIGN_OFF;
+    (next.length ? `What's next: ${next.join(" ")}` : "What's next: we'll update you as soon as anything moves.")
+  );
+}
+
+function draftsForLoan(loan: Loan, vLoan: Json, conditions: Json[], asks: TaskAsk[] = [], welcome?: { env: VestaEnv; state: WelcomeState | undefined }): Draft[] {
+  const borrower = Array.isArray(vLoan.borrowers) ? (vLoan.borrowers as Json[])[0] : undefined;
+  const first = str(borrower?.firstName) ?? loan.name.split(" ")[0] ?? "there";
+  const email = str(borrower?.emailAddress);
+  const noEmail: Pick<Draft, "monitor" | "note"> | null = email ? null : { monitor: "blocked", note: "No borrower email in Vesta, so this can't be sent." };
+  const owner = loan.owner;
+  const vestaId = loan.id.replace(/^v-/, "");
+  const drafts: Draft[] = [];
+
+  // Daily update, even when nothing changed.
+  const body = `Hi ${first},\n\nHere's your loan update for ${today()}.\n\n` + statusUpdateCore(loan, vLoan, conditions, asks) + "\n\n" + SIGN_OFF;
   drafts.unshift({
     id: `daily-${vestaId}-${new Date().toISOString().slice(0, 10)}`,
     loanId: loan.id,

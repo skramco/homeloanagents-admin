@@ -9,6 +9,10 @@ import { loadSyncedPipeline } from "./vesta/sync";
 import { currentVestaEnv } from "./vesta/config";
 import { getSupabaseAdmin, type CallLeadRow } from "./supabase/admin";
 import { loadHidden, type HiddenItems } from "./archive";
+import { loadCallerCandidates } from "./support/callers";
+import { callsOnExistingLoans } from "./support/calls";
+import type { CallerCandidate } from "./support/caller-match";
+import { vestaIdOfLoan } from "./vesta/loan-cache";
 
 export function supabaseConfigured(): boolean {
   return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -66,8 +70,8 @@ export type LoadedLoans = {
 const LEAD_COLUMNS = "id, call_id, phone, email, name, transcript, summary, recap_sent_at, created_at";
 
 /** Voice-agent leads, newest first, without the ones a person archived or deleted. */
-async function loadCallLeads(): Promise<{ loans: Loan[]; error: string | null }> {
-  if (!supabaseConfigured()) return { loans: [], error: null };
+async function loadCallLeads(): Promise<{ loans: Loan[]; rows: CallLeadRow[]; error: string | null }> {
+  if (!supabaseConfigured()) return { loans: [], rows: [], error: null };
   try {
     const [{ data, error }, hidden] = await Promise.all([
       getSupabaseAdmin().from("call_leads").select(LEAD_COLUMNS).order("created_at", { ascending: false }).limit(300),
@@ -75,9 +79,9 @@ async function loadCallLeads(): Promise<{ loans: Loan[]; error: string | null }>
     ]);
     if (error) throw error;
     const rows = ((data ?? []) as CallLeadRow[]).filter((r) => !hidden.rows.has(r.id)).slice(0, 100);
-    return { loans: rows.map(callLeadToLoan), error: null };
+    return { loans: rows.map(callLeadToLoan), rows, error: null };
   } catch (err) {
-    return { loans: [], error: err instanceof Error ? err.message : "Unknown error" };
+    return { loans: [], rows: [], error: err instanceof Error ? err.message : "Unknown error" };
   }
 }
 
@@ -129,9 +133,34 @@ export const loadLoans = cache(async (): Promise<LoadedLoans> => {
     if (!live.error && live.loans.length) rememberHlaLoans(live.env, live.loans);
     return live;
   };
-  const [leads, vesta] = await Promise.all([loadCallLeads(), pipeline()]);
-  return { loans: [...leads.loans, ...vesta.loans], liveCount: leads.loans.length, liveError: leads.error, vesta };
+  const [leads, vesta, candidates] = await Promise.all([loadCallLeads(), pipeline(), loadCallerCandidates(env).catch(() => [])]);
+  const { leads: newLeads, loans } = foldExistingBorrowerCalls(leads.rows, leads.loans, vesta.loans, candidates);
+  return { loans: [...newLeads, ...loans], liveCount: newLeads.length, liveError: leads.error, vesta };
 });
+
+/**
+ * A call from a borrower who already has a loan (their phone or email is on it) is not a new
+ * lead: it comes off the Leads list and shows as the last contact on their loan. The Inbox has
+ * the call with a status email drafted (lib/support/calls.ts).
+ */
+export function foldExistingBorrowerCalls(rows: CallLeadRow[], leads: Loan[], loans: Loan[], candidates: CallerCandidate[]): { leads: Loan[]; loans: Loan[] } {
+  const matched = callsOnExistingLoans(rows, candidates);
+  if (!matched.size) return { leads, loans };
+  const latest = new Map<string, CallLeadRow>();
+  for (const r of rows) {
+    const m = matched.get(r.id);
+    if (!m) continue;
+    const had = latest.get(m.vestaId);
+    if (!had || had.created_at < r.created_at) latest.set(m.vestaId, r);
+  }
+  return {
+    leads: leads.filter((l) => !matched.has(l.id.replace(/^call-/, ""))),
+    loans: loans.map((l) => {
+      const call = l.source === "vesta" ? latest.get(vestaIdOfLoan(l)) : undefined;
+      return call ? { ...l, lastContact: `Borrower called the phone line · ${shortTime(call.created_at)}` } : l;
+    }),
+  };
+}
 
 export async function loadLoan(id: string): Promise<Loan | null> {
   const { loans } = await loadLoans();
