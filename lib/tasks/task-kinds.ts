@@ -17,14 +17,16 @@ export type TaskAction = {
   /** The "Do it" button's words, or null when the task opens a panel instead (a person fills something in or confirms). */
   doIt: string | null;
   reach: Reach;
+  /** The Vesta action closes the task by itself when it succeeds, so there is no separate Done. */
+  selfCompletes?: boolean;
 };
 
 export const TASK_ACTIONS: Record<string, TaskAction> = {
   "SU-01": { kind: "application", doIt: null, reach: "internal" },
   "SU-07": { kind: "application", doIt: null, reach: "internal" },
-  "SU-04": { kind: "econsent", doIt: null, reach: "borrower" },
-  "SU-06": { kind: "credit", doIt: null, reach: "credit" },
-  "SU-08": { kind: "aus", doIt: "Run DU", reach: "internal" },
+  "SU-04": { kind: "econsent", doIt: null, reach: "borrower", selfCompletes: true },
+  "SU-06": { kind: "credit", doIt: null, reach: "credit", selfCompletes: true },
+  "SU-08": { kind: "aus", doIt: "Run DU", reach: "internal", selfCompletes: true },
   "SU-09": { kind: "pricing", doIt: "Run pricing", reach: "rate" },
   "DS-02": { kind: "compliance", doIt: "Run compliance test", reach: "internal" },
   "CT-03": { kind: "compliance", doIt: "Run compliance test", reach: "internal" },

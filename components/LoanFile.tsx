@@ -17,6 +17,7 @@ import type { VestaLoanDetail } from "@/lib/vesta/loan";
 import type { LoanTasksProps } from "./tasks/LoanTasks";
 import type { WorkLoanProps } from "./WorkLoan";
 import { LoanWorkbench } from "./LoanWorkbench";
+import { ConditionsPanel } from "./ConditionsPanel";
 import type { WelcomeRow } from "@/lib/welcome-run";
 
 type Tab = "work" | "timeline" | "overview" | "vesta";
@@ -202,7 +203,8 @@ export function LoanFile({ loan: l, vesta, timeline, tasks, work, pricing, aging
           {tab === "work" && tasks ? <LoanWorkbench p={tasks} work={work ?? null} pricing={pricing ?? null} /> : null}
           {tab === "vesta" && vesta ? <VestaDetails d={vesta} /> : null}
 
-          {tab === "overview" ? (
+          {tab === "overview" && vesta ? <ConditionsPanel loanRef={l.id} cards={vesta.conditionCards} notes={vesta.notes} vestaUrl={tasks?.vestaUrl ?? null} /> : null}
+          {tab === "overview" && !vesta ? (
             <div className="stack">
               <section className="card facts">
                 <div className="fact"><span className="small muted">Stage</span><strong>{l.source === "vesta" ? aging?.stageName ?? l.vestaStage ?? "Unknown" : `${STAGES[l.stage]} (${STAGE_SOURCES[l.stage]})`}</strong></div>
