@@ -35,7 +35,7 @@ test("the work tab reads the BETA test loan: no income and no TRID date yet", ()
   assert.equal(d.values["loan.loanAmount"], "1100000");
   assert.equal(d.values["property.intendedUsageType"], "PrimaryResidence");
   assert.equal(d.tridDate, null);
-  assert.deepEqual(d.application.map((a) => a.ok), [true, false, null, true, true, true]);
+  assert.deepEqual(d.application.map((a) => a.ok), [true, false, false, true, true, true]);
   const withIncome = readWorkData("abc", { ...loan, incomes: [{ id: "i1", incomeType: "Employment", employer: { name: "Google" }, statedEmploymentBaseIncome: { amount: 10000, amountType: "Monthly" } }], tridTriggeredDate: "2026-12-15" });
   assert.deepEqual(withIncome.incomes, [{ id: "i1", label: "Employment · Google", monthly: 10000 }]);
   assert.equal(withIncome.tridDate, "2026-12-15");

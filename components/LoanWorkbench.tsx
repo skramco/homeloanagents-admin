@@ -95,7 +95,7 @@ export function LoanWorkbench({ p, work, pricing, drafts = [], send = null, loan
         setAusGo(Date.now());
       }}
     >
-      {openId === x.t.id ? <TaskPanel x={x} p={p} work={work} pricing={pricing} ausGo={ausGo} draft={draftFor(x.t.id)} onDraft={toDraft} jump={(id) => { setOpenId(id); setTimeout(() => document.getElementById(`task-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }} /> : null}
+      {openId === x.t.id ? <TaskPanel x={x} p={p} work={work} pricing={pricing} ausGo={ausGo} draft={draftFor(x.t.id)} onDraft={toDraft} onClose={() => setOpenId(null)} send={send} loanName={loanName} jump={(id) => { setOpenId(id); setTimeout(() => document.getElementById(`task-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }} /> : null}
     </TaskLine>
   );
 
@@ -172,7 +172,7 @@ export function LoanWorkbench({ p, work, pricing, drafts = [], send = null, loan
         <details className="card">
           <summary style={{ cursor: "pointer", fontWeight: 600 }}>Borrower, property, loan and income</summary>
           <div className="stack" style={{ marginTop: 12 }}>
-            <Application d={work.data} />
+            <Application d={work.data} send={send} loanName={loanName} />
             {SCOPES.map((s) => <Section key={s.scope} scope={s.scope} title={s.title} d={work.data} />)}
             <Income d={work.data} />
           </div>
@@ -237,16 +237,19 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
     if (a.kind === "compliance" || a.kind === "delivery") run(() => doTaskAction(p.loanRef, t.id));
     else if (a.kind === "aus") onAus();
     else if (a.kind === "pricing") run(() => runPricingAction(p.loanRef), onOpen);
+    else if (open) onToggle();
     else onOpen();
   };
   const proof = PROOF[t.id];
+  // Buttons that only open the panel turn into "Close" while it's open (Mark couldn't collapse a task).
+  const opensOnly = Boolean(a) && !(a!.kind === "compliance" || a!.kind === "delivery" || a!.kind === "aus" || a!.kind === "pricing");
   const doLabel = a?.kind === "delivery" ? null : a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : a.kind === "contact" ? `Add ${a.contact?.label ?? "company"}` : a.kind === "disclosure" ? "Preview and send" : a.kind === "income" ? "Order income check" : a.kind === "assets" ? "Order asset check" : a.kind === "mi" ? "Get MI quotes" : "Open") : null;
   return (
     <div id={`task-${t.id}`} className={`task ${open ? "open" : ""}`}>
       <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "10px 16px" }}>
         <span><span className={`pill ${awaiting ? "attention" : TONE[x.status]}`}>{awaiting ? "Needs sign-off" : always && !cleared ? "Bot does it" : STATUS_LABEL[x.status]}</span></span>
         <button type="button" onClick={onToggle} aria-expanded={open} style={{ background: "none", border: 0, padding: 0, textAlign: "left", font: "inherit", color: "var(--text)", cursor: "pointer", minWidth: 0 }}>
-          <span style={{ fontWeight: 600 }}>{t.task}</span>
+          <span style={{ fontWeight: 600 }}><span aria-hidden className="muted" style={{ display: "inline-block", width: 14 }}>{open ? "▾" : "▸"}</span>{t.task}</span>
           <span className="small muted" style={{ display: "block" }}>
             {blocked && !cleared ? `Waiting on ${blockers.join(", ")} · ` : ""}
             {cleared ? (x.completedAt ? `Done ${fmt(x.completedAt)}` : STATUS_LABEL[x.status]) : <span className={x.late ? "late-text" : x.atRisk ? "risk-text" : ""}>{dueText(x)}{x.dueDate ? ` (${fmt(x.dueDate)})` : ""}</span>}
@@ -270,10 +273,10 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
             <button type="button" className="btn primary" disabled={checking || pending} title={`The ${botName} bot reads the Vesta loan, tells you what's done or missing, and drafts the note. Nothing changes until you save it.`} onClick={askBot}>{checking ? <><span className="spinner" aria-hidden /> Checking Vesta…</> : "Ask the bot"}</button>
           ) : null}
           {!cleared && !awaiting && proof?.writable && !a ? (
-            <button type="button" className="btn primary" disabled={pending || blocked} title={blocked ? `Waiting on ${blockers.join(", ")}` : `Fill in ${proof.label.toLowerCase()}; it saves to Vesta and the task closes`} onClick={onOpen}>Fill in</button>
+            <button type="button" className="btn primary" disabled={pending || blocked} title={blocked ? `Waiting on ${blockers.join(", ")}` : `Fill in ${proof.label.toLowerCase()}; it saves to Vesta and the task closes`} onClick={open ? onToggle : onOpen}>{open ? "Close" : "Fill in"}</button>
           ) : null}
           {!cleared && !awaiting && doLabel ? (
-            <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
+            <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{opensOnly && open ? "Close" : a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
           ) : null}
           {!cleared && !awaiting && !a?.selfCompletes && !proof ? (
             <button type="button" className="btn" disabled={pending || blocked} aria-expanded={noting} title={blocked ? `Waiting on ${blockers.join(", ")}` : "Writes what you did as a note on the Vesta loan, then closes the task"} onClick={() => setNoting(!noting)}>Done</button>
@@ -328,7 +331,7 @@ function AlwaysSwitch({ id, p, on }: { id: string; p: LoanTasksProps; on: boolea
 }
 
 /** What opens under a task: only what it needs, then the details and the less common options. */
-function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: ComputedTask; p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null; ausGo?: number; jump: (id: string) => void; draft: Draft | null; onDraft: (id: string) => void }) {
+function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft, onClose, send, loanName }: { x: ComputedTask; p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null; ausGo?: number; jump: (id: string) => void; draft: Draft | null; onDraft: (id: string) => void; onClose: () => void; send: SendInfo | null; loanName: string }) {
   const a = TASK_ACTIONS[x.t.id];
   const steps = stepsFor(x.t.id);
   const proof = PROOF[x.t.id];
@@ -338,7 +341,7 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: Co
   if (a && d) {
     if (a.kind === "application") body = (
       <div className="stack">
-        <Application d={d} />
+        <Application d={d} send={send} loanName={loanName} />
         {SCOPES.map((s) => <Section key={s.scope} scope={s.scope} title={s.title} d={d} />)}
         <Income d={d} />
       </div>
@@ -389,6 +392,7 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: Co
         <summary className="small" style={{ cursor: "pointer" }}>Details, sign-off and other options</summary>
         <TaskDetail x={x} loanRef={p.loanRef} events={p.events.filter((e) => e.template_id === x.t.id)} canWrite={p.saved} jump={jump} />
       </details>
+      <div><button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => { onClose(); setTimeout(() => document.getElementById(`task-${x.t.id}`)?.scrollIntoView({ block: "nearest" }), 30); }}>▴ Collapse</button></div>
     </div>
   );
 }

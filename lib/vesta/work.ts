@@ -99,6 +99,10 @@ export type WorkData = {
   application: AppItem[];
   tridDate: string | null;
   econsent: string | null;
+  /** Last 4 of the SSN on file, never the whole number. */
+  ssnLast4: string | null;
+  /** The property's street address in Vesta, for display. */
+  address: string | null;
 };
 
 const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -128,8 +132,7 @@ export function readWorkData(vestaId: string, vLoan: Json | null): WorkData {
   const application: AppItem[] = [
     { label: "Borrower name", ok: name },
     { label: "Income", ok: incomes.length > 0 || (n(loan.totalMonthlyIncome) ?? 0) > 0 },
-    // Vesta doesn't return the SSN. Its "required info for disclosure" flag covers name, email and tax ID.
-    { label: "SSN", ok: ready ? true : null, note: ready ? undefined : "Vesta doesn't show it; enter it in Vesta or the borrower portal if missing" },
+    { label: "SSN", ok: Boolean(s(b.taxIdentifier).replace(/\D/g, "")) || (ready ? true : false) },
     { label: "Property address", ok: Boolean(s(addr.line) || s(addr.fullStreetAddress)) },
     { label: "Estimated value", ok: (n(prop.estimatedValueAmount) ?? 0) > 0 },
     { label: "Loan amount", ok: (n(loan.loanAmount) ?? 0) > 0 },
@@ -144,6 +147,8 @@ export function readWorkData(vestaId: string, vLoan: Json | null): WorkData {
     application,
     tridDate: s(loan.tridTriggeredDate).slice(0, 10) || null,
     econsent,
+    ssnLast4: s(b.taxIdentifier).replace(/\D/g, "").slice(-4) || null,
+    address: [s(addr.line) || s(addr.fullStreetAddress), s(addr.city), [s(addr.stateCode), s(addr.zipCode)].filter(Boolean).join(" ")].filter(Boolean).join(", ") || null,
   };
 }
 

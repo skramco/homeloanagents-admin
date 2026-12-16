@@ -17,6 +17,10 @@ import { recordTask } from "@/lib/tasks/store";
 import { TASK_ACTIONS } from "@/lib/tasks/task-kinds";
 import { keepLeadSource } from "@/lib/welcome-run";
 import { HLA_LEAD_SOURCE, pricingLeadSource } from "@/lib/welcome-state";
+import { addressBody, appGaps, parseAddress, parseSsn, secureEmail, ssnBody, type Address } from "@/lib/app-gaps";
+import { LINK_DAYS_TEXT, secureDraftId, secureLink } from "@/lib/secure-link";
+import { VESTA_PROD_ROLES } from "@/lib/vesta/config";
+import type { Draft } from "@/lib/drafts";
 type Json = Record<string, unknown>;
 
 export type WorkResult = { ok: true; note: string } | { ok: false; error: string };
@@ -323,4 +327,62 @@ export async function orderMi(loanRef: string, quoteId: string, orderType: "Dele
   if (!r.ok) return { ok: false, error: `The quote is selected, but the order failed: ${r.error}${lead ? ` ${lead}` : ""}` };
   if (lead) return { ok: false, error: `MI ordered, but ${lead}` };
   return refresh(loanRef, "MI ordered. The certificate lands on the loan in Vesta; click Done once it's in.");
+}
+
+// ── SSN and property address (Mark, 2026-12-16): filled here or by the borrower's secure link ──
+
+/** Saves the borrower's SSN to Vesta. The admin never keeps it: the log shows the last 4 only. */
+export async function saveSsn(loanRef: string, raw: string): Promise<WorkResult> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (!s.work.borrowerId) return { ok: false, error: "The loan has no borrower in Vesta yet." };
+  const p = parseSsn(raw);
+  if (!p.ok) return { ok: false, error: p.error };
+  const last4 = p.value.slice(-4);
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, method: "PATCH", path: `/loans/${encodeURIComponent(s.vestaId)}/borrowers/${encodeURIComponent(s.work.borrowerId)}`, body: ssnBody(p), logBody: { taxIdentifier: `•••-••-${last4}` }, what: "save SSN" });
+  return r.ok ? refresh(loanRef, `Saved to Vesta: SSN ending ${last4}.`) : { ok: false, error: r.error.replace(/\d{3}-?\d{2}-?\d{4}/g, "[SSN]") };
+}
+
+export async function saveAddress(loanRef: string, a: Address): Promise<WorkResult> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  const p = parseAddress(a);
+  if (!p.ok) return { ok: false, error: p.error };
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, method: "PATCH", path: `/loans/${encodeURIComponent(s.vestaId)}/subject-property`, body: addressBody(p.value), what: "save property address" });
+  return r.ok ? refresh(loanRef, `Saved to Vesta: ${p.value.line}, ${p.value.city}, ${p.value.state} ${p.value.zip}.`) : { ok: false, error: r.error };
+}
+
+/**
+ * Drafts the secure-link email for what the application is missing. Nothing is sent here: the
+ * draft shows on the loan page and goes out only when a person clicks Approve and send.
+ */
+export async function secureLinkDraft(loanRef: string): Promise<{ ok: true; draft: Draft } | { ok: false; error: string }> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (s.env === "prod" && !VESTA_PROD_ROLES.includes(s.person)) return { ok: false, error: "Only Mark can send the secure link on a PROD loan." };
+  const gaps = appGaps(s.loan);
+  if (!gaps.length) return { ok: false, error: "Vesta already has the SSN and the property address." };
+  const b = Array.isArray(s.loan.borrowers) ? (s.loan.borrowers[0] as Json | undefined) : undefined;
+  const email = typeof b?.emailAddress === "string" && b.emailAddress.includes("@") ? b.emailAddress.trim() : null;
+  const first = typeof b?.firstName === "string" ? b.firstName.trim() : null;
+  const link = secureLink(s.env, s.vestaId);
+  const { subject, body } = secureEmail(first, gaps, link, LINK_DAYS_TEXT);
+  const problem = !email ? "No borrower email in Vesta, so this can't be sent." : !link ? "The secure link can't be made: set BORROWER_LINK_SECRET (32+ characters) in Netlify." : null;
+  const roles: Draft["reviewer"][] = ["Mark", "Processor 1", "Processor 2", "Lorinn"];
+  return {
+    ok: true,
+    draft: {
+      id: secureDraftId(s.vestaId, new Date().toISOString().slice(0, 10)),
+      loanId: loanRef,
+      taskType: "Details request",
+      bot: "Intake",
+      channel: "Email",
+      reviewer: roles.includes(s.person as Draft["reviewer"]) ? (s.person as Draft["reviewer"]) : "Processor 1",
+      to: email,
+      subject,
+      body,
+      taskIds: ["SU-01"],
+      ...(problem ? { monitor: "blocked" as const, note: problem } : { monitor: "passed" as const, note: `Secure link for: ${gaps.map((g) => (g === "ssn" ? "SSN" : "property address")).join(", ")}. Works for ${LINK_DAYS_TEXT}.` }),
+    },
+  };
 }
