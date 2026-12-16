@@ -158,24 +158,31 @@ export function employmentIncomeBody(borrowerId: string, employer: string, month
   };
 }
 
-export type JobKind = "aus" | "credit" | "disclosure-preview" | "disclosure-send";
+export type JobKind = "aus" | "credit" | "disclosure-preview" | "disclosure-send" | "income" | "assets";
 
 /** Where Vesta reports each kind of job: GET /loans/{loanId}/<path>/{jobId}. */
-export const JOB_PATH: Record<JobKind, string> = { aus: "aus", credit: "credit", "disclosure-preview": "disclosures/preview", "disclosure-send": "disclosures/send" };
-const JOB_NAME: Record<JobKind, string> = { aus: "AUS", credit: "Credit", "disclosure-preview": "The disclosure preview", "disclosure-send": "Sending the disclosures" };
+export const JOB_PATH: Record<JobKind, string> = { aus: "aus", credit: "credit", "disclosure-preview": "disclosures/preview", "disclosure-send": "disclosures/send", income: "income-verification/order", assets: "asset-verification/order" };
+const JOB_NAME: Record<JobKind, string> = { aus: "AUS", credit: "Credit", "disclosure-preview": "The disclosure preview", "disclosure-send": "Sending the disclosures", income: "The income verification order", assets: "The asset verification order" };
 const JOB_DONE: Record<JobKind, string> = {
   aus: "AUS finished. The findings are in Vesta, and the AUS task is marked done.",
   credit: "Credit is in. Scores and liabilities are on the borrower in Vesta, and the credit task is marked done.",
   "disclosure-preview": "The preview is ready. Open it and check it before you send.",
   "disclosure-send": "DocMagic sent the disclosures to the borrower. The Loan Estimate task is marked done.",
+  income: "Order placed. The vendor contacts the borrower to connect payroll; results land on the loan in Vesta. Click Done once they're in.",
+  assets: "Order placed. The vendor contacts the borrower to connect their accounts; the asset report lands on the loan in Vesta. Click Done once it's in.",
 };
-const JOB_LOGIN: Record<JobKind, string> = { aus: "AUS", credit: "credit vendor", "disclosure-preview": "DocMagic", "disclosure-send": "DocMagic" };
+const JOB_LOGIN: Record<JobKind, string> = { aus: "AUS", credit: "credit vendor", "disclosure-preview": "DocMagic", "disclosure-send": "DocMagic", income: "vendor", assets: "vendor" };
 
 /** A Vesta job's state in plain words (AUS run or credit pull). Vesta's errors are passed through as they are. */
 export function jobText(kind: JobKind, job: unknown): { done: boolean; ok: boolean; text: string } {
   const j = isObj(job) ? job : {};
   const status = s(j.jobStatus);
   const errors = Array.isArray(j.errors) ? j.errors.map((e) => s(e)).filter(Boolean) : [];
+  // Income and asset orders report each vendor request's problem on its own result.
+  for (const r of Array.isArray(j.results) ? j.results.filter(isObj) : []) {
+    if (s(r.errorMessage)) errors.push(s(r.errorMessage));
+    if (Array.isArray(r.missingFields) && r.missingFields.length) errors.push(`missing: ${r.missingFields.map((f) => s(f)).join(", ")}`);
+  }
   const name = JOB_NAME[kind];
   if (status === "Completed") return { done: true, ok: true, text: JOB_DONE[kind] };
   if (status === "Failed") {

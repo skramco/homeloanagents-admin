@@ -44,3 +44,21 @@ test("note drafts: facts are listed, the plain draft leaves blanks, and made-up 
   assert.deepEqual(inventedNumbers("Ordered for loan 1112344, order [order #]", factLines(f).join("\n")), []);
   assert.deepEqual(inventedNumbers("Ordered on 12/18 for loan 1112344", factLines(f).join("\n")), ["12", "18"]);
 });
+
+test("income, asset and MI tasks use UFF's vendors, and the borrower-facing orders are never Always", () => {
+  assert.deepEqual(TASK_ACTIONS["PR-09"].vendors, ["Truv", "AccountChek"]);
+  assert.deepEqual(TASK_ACTIONS["PR-12"].vendors, ["AccountChek", "Truv"]);
+  assert.deepEqual(TASK_ACTIONS["UW-11"].vendors, ["Enact"]);
+  for (const id of ["PR-09", "PR-12", "UW-11"]) assert.equal(canAlways(id), false);
+  assert.equal(TASK_ACTIONS["PR-09"].reach, "borrower");
+  assert.equal(TASK_ACTIONS["PR-12"].reach, "borrower");
+});
+
+test("an income order's per-borrower problems are shown when the job fails", () => {
+  const r = jobText("income", { jobStatus: "Failed", errors: [], results: [{ errorMessage: "Integration not configured", missingFields: ["ssn"] }] });
+  assert.equal(r.ok, false);
+  assert.match(r.text, /Integration not configured/);
+  assert.match(r.text, /missing: ssn/);
+  assert.equal(JOB_PATH.income, "income-verification/order");
+  assert.equal(JOB_PATH.assets, "asset-verification/order");
+});

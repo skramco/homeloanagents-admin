@@ -14,6 +14,10 @@ import { vestaAsPerson } from "@/lib/vesta/person-write";
 import { AUS_ENGINES, creditPullBody, JOB_PATH, jobText, type JobKind, employmentIncomeBody, FIELD_BY_KEY, parseField, patchPath, readWorkData, type FieldScope, type WorkValue } from "@/lib/vesta/work";
 import { stageMoveBot, stageRole } from "@/lib/tasks/stage-move";
 import { recordTask } from "@/lib/tasks/store";
+import { TASK_ACTIONS } from "@/lib/tasks/task-kinds";
+import { keepLeadSource } from "@/lib/welcome-run";
+import { HLA_LEAD_SOURCE, pricingLeadSource } from "@/lib/welcome-state";
+type Json = Record<string, unknown>;
 
 export type WorkResult = { ok: true; note: string } | { ok: false; error: string };
 
@@ -230,4 +234,93 @@ export async function checkJob(loanRef: string, kind: JobKind, jobId: string): P
 /** Where an AUS job stands. */
 export async function checkAus(loanRef: string, jobId: string): Promise<{ done: boolean; ok: boolean; text: string }> {
   return checkJob(loanRef, "aus", jobId);
+}
+
+// ---------- Income, assets and mortgage insurance through UFF's vendors ----------
+
+const INCOME_TYPES = ["InstantPull", "Credentials"] as const;
+
+/** Orders income verification (Truv or AccountChek) for every borrower. Reaches the borrower, so a person's click only. */
+export async function orderIncome(loanRef: string, vendor: string, requestType: string): Promise<JobStart> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (!TASK_ACTIONS["PR-09"].vendors?.includes(vendor)) return { ok: false, error: "Pick Truv or AccountChek." };
+  if (!(INCOME_TYPES as readonly string[]).includes(requestType)) return { ok: false, error: "Pick how the borrower verifies." };
+  if (!s.work.borrowerIds.length) return { ok: false, error: "The loan has no borrower in Vesta yet." };
+  const incomeIds = s.work.incomes.map((i) => i.id).filter(Boolean);
+  if (requestType === "Credentials" && !incomeIds.length) return { ok: false, error: "Payroll login needs an employer income on the loan first." };
+  const targets = s.work.borrowerIds.map((borrowerId, i) => (requestType === "Credentials" && i === 0 ? { borrowerId, incomeIds } : { borrowerId }));
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "PR-09", method: "POST", path: `/loans/${encodeURIComponent(s.vestaId)}/income-verification/order`, body: { vendor, requestType, targets }, what: `order income verification from ${vendor}` });
+  if (!r.ok) return { ok: false, error: r.error };
+  const jobId = typeof r.data === "string" ? r.data : "";
+  return jobId ? { ok: true, note: `Income verification ordered from ${vendor}.`, jobId } : { ok: false, error: "Vesta took the order but returned no job to follow." };
+}
+
+/** Orders asset verification (AccountChek or Truv) for every borrower. Reaches the borrower, so a person's click only. */
+export async function orderAssets(loanRef: string, vendor: string): Promise<JobStart> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (!TASK_ACTIONS["PR-12"].vendors?.includes(vendor)) return { ok: false, error: "Pick AccountChek or Truv." };
+  if (!s.work.borrowerIds.length) return { ok: false, error: "The loan has no borrower in Vesta yet." };
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "PR-12", method: "POST", path: `/loans/${encodeURIComponent(s.vestaId)}/asset-verification/order`, body: { vendor, borrowerIds: s.work.borrowerIds }, what: `order asset verification from ${vendor}` });
+  if (!r.ok) return { ok: false, error: r.error };
+  const jobId = typeof r.data === "string" ? r.data : "";
+  return jobId ? { ok: true, note: `Asset verification ordered from ${vendor}.`, jobId } : { ok: false, error: "Vesta took the order but returned no job to follow." };
+}
+
+export type VerificationOrder = { provider: string; status: string; type: string; at: string };
+
+/** The loan's income or asset orders so far, newest first. */
+export async function listVerificationOrders(loanRef: string, what: "income" | "assets"): Promise<{ ok: true; orders: VerificationOrder[] } | { ok: false; error: string }> {
+  const vestaId = vestaIdOf(loanRef);
+  if (!(await who()) || !vestaId) return { ok: false, error: "Your session ended. Sign in again." };
+  try {
+    const rows = await getJson(`/loans/${encodeURIComponent(vestaId)}/${what === "income" ? "income" : "asset"}-verification/orders`, await currentVestaEnv());
+    const orders = (Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []).map((o) => ({ provider: String(o.provider ?? ""), status: String(o.orderStatus ?? ""), type: String(o.requestType ?? ""), at: String(o.orderedDateTime ?? "") }));
+    return { ok: true, orders: orders.sort((a, b) => b.at.localeCompare(a.at)) };
+  } catch (e) {
+    return { ok: false, error: `Couldn't read the orders: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+export type MiQuoteRow = { id: string; provider: string; plan: string; monthly: number | null; upfront: number | null; coverage: number | null; expires: string };
+export type MiQuotes = { ok: true; quotes: MiQuoteRow[]; problems: string[] } | { ok: false; error: string };
+
+const PLANS = ["Monthly", "SinglePremium", "SplitPremium", "Annual"];
+
+/** Asks Vesta for MI quotes (Enact is UFF's MI company). Nothing is ordered. */
+export async function miQuotes(loanRef: string, plan: string): Promise<MiQuotes> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (!PLANS.includes(plan)) return { ok: false, error: "Pick a premium plan." };
+  const body = { premiumPlan: plan, premiumPaidBy: "Borrower", renewalType: "Constant", premiumAtClosing: plan !== "Monthly", isRefundable: false, isPremiumFinanced: false };
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "UW-11", method: "POST", path: `/loans/${encodeURIComponent(s.vestaId)}/mi/view-quotes`, body, what: `get ${plan} MI quotes` });
+  if (!r.ok) return { ok: false, error: r.error };
+  const d = (r.data && typeof r.data === "object" ? r.data : {}) as { quotes?: Record<string, unknown>[]; providerErrorMessages?: Record<string, string[]> | null };
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const quotes = (d.quotes ?? []).map((q) => {
+    const sched = Array.isArray(q.miPremiumSchedule) ? (q.miPremiumSchedule as Record<string, unknown>[]) : [];
+    return { id: String(q.id ?? ""), provider: String(q.provider ?? ""), plan: String(q.premiumPlan ?? plan), monthly: num(sched[0]?.premiumAmount), upfront: num(q.upfrontPayment), coverage: num(q.coveragePercent), expires: String(q.expiration ?? "") };
+  });
+  const problems = Object.entries(d.providerErrorMessages ?? {}).map(([p, m]) => `${p}: ${(m ?? []).join("; ")}`);
+  return { ok: true, quotes, problems };
+}
+
+/** Picks an MI quote and places the MI order with that company. */
+export async function orderMi(loanRef: string, quoteId: string, orderType: "Delegated" | "NonDelegated"): Promise<WorkResult> {
+  const s = await setup(loanRef);
+  if ("error" in s) return { ok: false, error: s.error! };
+  if (!/^[0-9a-f-]{36}$/i.test(quoteId)) return { ok: false, error: "Pick a quote first." };
+  if (orderType !== "Delegated" && orderType !== "NonDelegated") return { ok: false, error: "Pick delegated or non-delegated." };
+  const base = `/loans/${encodeURIComponent(s.vestaId)}/mi`;
+  // Selecting a pricing quote once wiped the pricing lead source; keep it (Mark's MUST rule).
+  const keep = pricingLeadSource(s.loan as Json) ?? HLA_LEAD_SOURCE();
+  const putBack = (body: Json) => vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "UW-11", method: "PATCH", path: `/loans/${encodeURIComponent(s.vestaId)}`, body, what: "keep the pricing lead source" });
+  const sel = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "UW-11", method: "PUT", path: `${base}/select-quote/${encodeURIComponent(quoteId)}`, what: "select the MI quote" });
+  if (!sel.ok) return { ok: false, error: `Vesta didn't take the quote: ${sel.error}` };
+  const r = await vestaAsPerson({ person: s.person, env: s.env, loanRef, templateId: "UW-11", method: "POST", path: `${base}/order`, body: { orderType, quoteId }, what: `place a ${orderType.toLowerCase()} MI order` });
+  const lead = await keepLeadSource(s.env, s.vestaId, keep, putBack);
+  if (!r.ok) return { ok: false, error: `The quote is selected, but the order failed: ${r.error}${lead ? ` ${lead}` : ""}` };
+  if (lead) return { ok: false, error: `MI ordered, but ${lead}` };
+  return refresh(loanRef, "MI ordered. The certificate lands on the loan in Vesta; click Done once it's in.");
 }
