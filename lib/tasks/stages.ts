@@ -12,8 +12,8 @@ export const VESTA_STAGES: VestaStage[] = [
   { name: "Origination", phases: ["Setup", "Disclosures"] },
   { name: "Processing", phases: ["Processing"], who: "Processor" },
   { name: "Setup", phases: ["Underwriting"] },
-  { name: "Underwriting", phases: ["Underwriting", "Conditions"] },
-  { name: "Quality Control", phases: ["Clear to close"], who: "QC Reviewer" },
+  // UFF removed the Quality Control stage from Vesta (Mark, 2026-12-16): clear to close is the end of Underwriting.
+  { name: "Underwriting", phases: ["Underwriting", "Conditions", "Clear to close"] },
   { name: "Docs", phases: ["Closing"] },
   { name: "Funding", phases: ["Funding"], who: "Post Closer" },
   { name: "Post Closing", phases: ["Post-close"] },
@@ -30,15 +30,16 @@ export function matchStage(name: string | null | undefined): { index: number; of
   if (/declin|denied/.test(s)) return { index: -1, offPath: "Declined" };
   const exact = VESTA_STAGES.findIndex((v) => v.name.toLowerCase() === s);
   if (exact >= 0) return { index: exact, offPath: null };
-  if (/ship/.test(s)) return { index: 8, offPath: null };
-  if (/post/.test(s)) return { index: 7, offPath: null };
-  if (/fund/.test(s)) return { index: 6, offPath: null };
-  if (/doc|clos/.test(s)) return { index: 5, offPath: null };
-  if (/qc|quality/.test(s)) return { index: 4, offPath: null };
-  if (/underwrit|condition|approv/.test(s)) return { index: 3, offPath: null };
-  if (/setup|set up|submit/.test(s)) return { index: 2, offPath: null };
-  if (/process/.test(s)) return { index: 1, offPath: null };
-  if (/orig|lead|app|prospect|pre/.test(s)) return { index: 0, offPath: null };
+  const at = (name: string) => ({ index: VESTA_STAGES.findIndex((v) => v.name === name), offPath: null });
+  if (/ship/.test(s)) return at("Shipped");
+  if (/post/.test(s)) return at("Post Closing");
+  if (/fund/.test(s)) return at("Funding");
+  if (/doc|clos/.test(s)) return at("Docs");
+  // A loan still sitting in the old Quality Control stage counts as the end of Underwriting.
+  if (/underwrit|condition|approv|qc|quality/.test(s)) return at("Underwriting");
+  if (/setup|set up|submit/.test(s)) return at("Setup");
+  if (/process/.test(s)) return at("Processing");
+  if (/orig|lead|app|prospect|pre/.test(s)) return at("Origination");
   return { index: -1, offPath: null };
 }
 
@@ -83,5 +84,5 @@ export function stageProgress(tasks: ComputedTask[], vestaStageName: string | nu
 export function activeLoan(l: { source: string; vestaStage?: string | null }): boolean {
   if (l.source !== "vesta") return false;
   const { index, offPath } = matchStage(l.vestaStage);
-  return !offPath && index !== 8;
+  return !offPath && index !== VESTA_STAGES.findIndex((v) => v.name === "Shipped");
 }

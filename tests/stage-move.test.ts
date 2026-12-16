@@ -55,3 +55,14 @@ test("Always: internal bot work only (Mark, 2026-12-16 option A)", () => {
   // A stored id that isn't allowed never turns on.
   assert.equal(autoOn({ beta: ["SU-06"] }, "beta", "SU-06"), false);
 });
+
+test("there is no Quality Control stage; clear to close belongs to Underwriting", async () => {
+  const { VESTA_STAGES, matchStage } = await import("../lib/tasks/stages");
+  assert.ok(!VESTA_STAGES.some((s) => /quality/i.test(s.name)));
+  assert.equal(VESTA_STAGES[matchStage("Quality Control").index].name, "Underwriting");
+  assert.equal(VESTA_STAGES[matchStage("Docs").index].name, "Docs");
+  assert.equal(VESTA_STAGES[matchStage("Shipped").index].name, "Shipped");
+  assert.ok(VESTA_STAGES.find((s) => s.name === "Underwriting")!.phases.includes("Clear to close"));
+  assert.equal(stageMoveBot("Docs"), "closing");
+  assert.equal(stageMoveBot("Funding"), "funding");
+});

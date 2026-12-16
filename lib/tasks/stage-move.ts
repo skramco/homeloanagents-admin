@@ -16,7 +16,7 @@ export const STAGE_TEMPLATE = "STAGE";
 export const STAGE_TASK_LABEL = "Move the loan to another Vesta stage";
 
 /** Which bot moves a loan into each stage (by index in VESTA_STAGES). */
-const BOT_BY_STAGE = ["intake_setup", "intake_setup", "conditions", "conditions", "closing", "closing", "funding", "post_close", "post_close"];
+const BOT_BY_STAGE = ["intake_setup", "intake_setup", "conditions", "conditions", "closing", "funding", "post_close", "post_close"];
 
 /** The bot that writes the plan to move a loan into this stage, or null when no bot may. */
 export function stageMoveBot(stageName: string): string | null {
@@ -57,7 +57,7 @@ export function canRunStageTest(person: string | null | undefined, env: string):
  * Vesta role a stage needs a primary assignee in before a loan can move into it (UFF production
  * stages, Mark 2026-11-29; Vesta answers 400 otherwise). Keyed by stage name, lowercase.
  */
-const STAGE_ROLE: Record<string, string> = { processing: "Processor", "quality control": "QC Reviewer", funding: "Post Closer" };
+const STAGE_ROLE: Record<string, string> = { processing: "Processor", funding: "Post Closer" };
 
 export function stageRole(stageName: string): string | null {
   return STAGE_ROLE[stageName.trim().toLowerCase()] ?? null;
