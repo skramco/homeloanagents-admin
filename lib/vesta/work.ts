@@ -1,0 +1,156 @@
+/**
+ * "Work the loan": the loan data a person edits on the loan page and writes straight to Vesta,
+ * and what the page shows about the application. Field names and enums are from Vesta's OpenAPI
+ * spec (GET {api}/swagger, API 26.4). Safe to import in the browser: no Vesta calls here.
+ *
+ * A person's click is the OK for their own write (Mark, Dec 2026). Bots still write only through
+ * plans a person approves (lib/tasks/plans.ts).
+ */
+
+type Json = Record<string, unknown>;
+const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export type FieldScope = "loan" | "property" | "borrower";
+export type FieldType = "date" | "money" | "int" | "text" | "email" | "enum";
+export type WorkField = { key: string; label: string; scope: FieldScope; type: FieldType; options?: { value: string; label: string }[] };
+
+const opts = (pairs: [string, string][]) => pairs.map(([value, label]) => ({ value, label }));
+
+export const WORK_FIELDS: WorkField[] = [
+  { key: "firstName", label: "First name", scope: "borrower", type: "text" },
+  { key: "lastName", label: "Last name", scope: "borrower", type: "text" },
+  { key: "emailAddress", label: "Email", scope: "borrower", type: "email" },
+  { key: "dateOfBirth", label: "Date of birth", scope: "borrower", type: "date" },
+  {
+    key: "citizenshipType",
+    label: "Citizenship",
+    scope: "borrower",
+    type: "enum",
+    options: opts([["USCitizen", "U.S. citizen"], ["PermanentResidentAlien", "Permanent resident"], ["NonPermanentResidentAlien", "Non-permanent resident"], ["NonResidentAlien", "Non-resident alien"]]),
+  },
+  { key: "estimatedValueAmount", label: "Estimated value", scope: "property", type: "money" },
+  {
+    key: "propertyType",
+    label: "Property type",
+    scope: "property",
+    type: "enum",
+    options: opts([["SingleFamily", "Single family"], ["Condominium", "Condo"], ["PlannedUnitDevelopment", "PUD"], ["TwoToFourUnitProperty", "2 to 4 units"], ["Cooperative", "Co-op"], ["ManufacturedHome", "Manufactured home"], ["Condotel", "Condotel"], ["MultiFamily", "Multifamily"], ["Land", "Land"]]),
+  },
+  { key: "numberOfUnits", label: "Number of units", scope: "property", type: "int" },
+  {
+    key: "intendedUsageType",
+    label: "Occupancy",
+    scope: "property",
+    type: "enum",
+    options: opts([["PrimaryResidence", "Primary residence"], ["SecondHome", "Second home"], ["Investment", "Investment"]]),
+  },
+  { key: "loanAmount", label: "Loan amount", scope: "loan", type: "money" },
+  { key: "loanPurpose", label: "Purpose", scope: "loan", type: "enum", options: opts([["Purchase", "Purchase"], ["Refinance", "Refinance"]]) },
+];
+
+export const FIELD_BY_KEY = new Map(WORK_FIELDS.map((f) => [`${f.scope}.${f.key}`, f]));
+
+export type WorkValue = string | number | null;
+
+/** Checks and converts one typed-in value. Returns the value for Vesta, or an error. */
+export function parseField(f: WorkField, raw: string): { ok: true; value: WorkValue } | { ok: false; error: string } {
+  const v = raw.trim();
+  if (!v) return { ok: true, value: null };
+  switch (f.type) {
+    case "date":
+      return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? { ok: true, value: v } : { ok: false, error: `${f.label}: use a date.` };
+    case "money": {
+      const n = Number(v.replace(/[$,\s]/g, ""));
+      return Number.isFinite(n) && n >= 0 && n < 1e9 ? { ok: true, value: Math.round(n * 100) / 100 } : { ok: false, error: `${f.label}: use a dollar amount.` };
+    }
+    case "int": {
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1 && n <= 999 ? { ok: true, value: n } : { ok: false, error: `${f.label}: use a whole number.` };
+    }
+    case "email":
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.length <= 200 ? { ok: true, value: v } : { ok: false, error: `${f.label}: use an email address.` };
+    case "enum":
+      return f.options?.some((o) => o.value === v) ? { ok: true, value: v } : { ok: false, error: `${f.label}: pick one of the choices.` };
+    default:
+      return v.length <= 100 ? { ok: true, value: v } : { ok: false, error: `${f.label}: too long.` };
+  }
+}
+
+/** Where a scope's fields are written in Vesta. */
+export function patchPath(scope: FieldScope, vestaId: string, borrowerId: string | null): string | null {
+  const id = encodeURIComponent(vestaId);
+  if (scope === "loan") return `/loans/${id}`;
+  if (scope === "property") return `/loans/${id}/subject-property`;
+  return borrowerId ? `/loans/${id}/borrowers/${encodeURIComponent(borrowerId)}` : null;
+}
+
+export type IncomeRow = { id: string; label: string; monthly: number | null };
+export type AppItem = { label: string; ok: boolean | null; note?: string };
+
+export type WorkData = {
+  vestaId: string;
+  borrowerId: string | null;
+  values: Record<string, string>;
+  incomes: IncomeRow[];
+  application: AppItem[];
+  tridDate: string | null;
+  econsent: string | null;
+};
+
+const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Reads what the work tab shows from the Vesta loan. */
+export function readWorkData(vestaId: string, vLoan: Json | null): WorkData {
+  const loan = vLoan ?? {};
+  const b = Array.isArray(loan.borrowers) && isObj(loan.borrowers[0]) ? (loan.borrowers[0] as Json) : {};
+  const prop = isObj(loan.subjectProperty) ? loan.subjectProperty : {};
+  const values: Record<string, string> = {};
+  for (const f of WORK_FIELDS) {
+    const src = f.scope === "loan" ? loan : f.scope === "property" ? prop : b;
+    const v = src[f.key];
+    values[`${f.scope}.${f.key}`] = f.type === "date" ? s(v).slice(0, 10) : s(v);
+  }
+  const incomes: IncomeRow[] = (Array.isArray(loan.incomes) ? (loan.incomes as unknown[]) : []).filter(isObj).map((i) => {
+    const employer = isObj(i.employer) ? s(i.employer.name) : "";
+    const base = isObj(i.statedEmploymentBaseIncome) ? i.statedEmploymentBaseIncome : isObj(i.qualifiedEmploymentBaseIncome) ? i.qualifiedEmploymentBaseIncome : null;
+    const amt = base ? n(base.amount) : n(i.monthlyAmount);
+    const monthly = amt !== null && base && base.amountType === "Annual" ? Math.round(amt / 12) : amt;
+    return { id: s(i.id), label: [s(i.incomeType) || "Income", employer].filter(Boolean).join(" · "), monthly };
+  });
+  const addr = isObj(prop.address) ? prop.address : {};
+  const name = Boolean(s(b.firstName) && s(b.lastName));
+  const ready = loan.allBorrowerHasRequiredInfoForDisclosure === true;
+  const application: AppItem[] = [
+    { label: "Borrower name", ok: name },
+    { label: "Income", ok: incomes.length > 0 || (n(loan.totalMonthlyIncome) ?? 0) > 0 },
+    // Vesta doesn't return the SSN. Its "required info for disclosure" flag covers name, email and tax ID.
+    { label: "SSN", ok: ready ? true : null, note: ready ? undefined : "Vesta doesn't show it; enter it in Vesta or the borrower portal if missing" },
+    { label: "Property address", ok: Boolean(s(addr.line) || s(addr.fullStreetAddress)) },
+    { label: "Estimated value", ok: (n(prop.estimatedValueAmount) ?? 0) > 0 },
+    { label: "Loan amount", ok: (n(loan.loanAmount) ?? 0) > 0 },
+  ];
+  const econsent = isObj(b.econsent) ? s(b.econsent.status) || null : s(b.econsentStatus) || null;
+  return {
+    vestaId,
+    borrowerId: s(b.id) || null,
+    values,
+    incomes,
+    application,
+    tridDate: s(loan.tridTriggeredDate).slice(0, 10) || null,
+    econsent,
+  };
+}
+
+/** The body for a new employment income (stated monthly base pay), as Vesta's spec example has it. */
+export function employmentIncomeBody(borrowerId: string, employer: string, monthly: number): Json {
+  return {
+    borrowerId,
+    incomeType: "Employment",
+    payType: "Salaried",
+    employer: { employmentClassificationType: "Primary", status: "Current", name: employer },
+    statedEmploymentBaseIncome: { amount: monthly, amountType: "Monthly" },
+  };
+}
+
+export const AUS_ENGINES = opts([["FannieMaeDesktopUnderwriter", "Fannie Mae DU"], ["FreddieMacLoanProductAdvisor", "Freddie Mac LPA"]]);
