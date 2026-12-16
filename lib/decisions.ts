@@ -13,6 +13,7 @@ import { loadActivity, loadSavedReviews } from "./reviews";
 import { loadSupportInbox } from "./support/inbox";
 import { canApprove, loadPlans, type BotPlan } from "./tasks/plans";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./tasks/map";
+import { STAGE_TEMPLATE, STAGE_TASK_LABEL } from "./tasks/stage-move";
 import { ROLE_PEOPLE } from "./tasks/people";
 import { CLEARED, type ComputedTask } from "./tasks/engine";
 import { levelOf, loadLadder, msgKey } from "./autonomy";
@@ -128,7 +129,7 @@ export async function loadDecisions(opts: { drafts?: boolean } = {}): Promise<De
       loanId: p.loan_ref,
       loanName: names.get(p.loan_ref) ?? p.loan_ref,
       title: p.summary,
-      detail: `${BOT_BY_ID.get(p.bot)?.name ?? p.bot} · ${TEMPLATE_BY_ID.get(p.template_id)?.task ?? p.template_id}`,
+      detail: `${BOT_BY_ID.get(p.bot)?.name ?? p.bot} · ${TEMPLATE_BY_ID.get(p.template_id)?.task ?? (p.template_id === STAGE_TEMPLATE ? STAGE_TASK_LABEL : p.template_id)}`,
       at: p.proposed_at,
       owner: people.includes(ov.aging.get(p.loan_ref)?.owner ?? "") ? ov.aging.get(p.loan_ref)!.owner : people[0] ?? "Mark",
       people,

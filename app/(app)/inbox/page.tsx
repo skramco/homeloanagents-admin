@@ -9,6 +9,7 @@ import { cookies } from "next/headers";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { canApprove, loadPlans, type BotPlan } from "@/lib/tasks/plans";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
+import { STAGE_TEMPLATE, STAGE_TASK_LABEL } from "@/lib/tasks/stage-move";
 import { PlanQueue, type PlanView } from "@/components/tasks/PlanQueue";
 import { ArchiveList, type ListItem } from "@/components/ArchiveList";
 import { archivedOnly, loadHidden, type ArchivedRow } from "@/lib/archive";
@@ -72,7 +73,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     const view = (p: BotPlan): PlanView => ({
       ...p,
       loanName: loanNames[p.loan_ref] ?? p.loan_ref,
-      task: TEMPLATE_BY_ID.get(p.template_id)?.task ?? "",
+      task: TEMPLATE_BY_ID.get(p.template_id)?.task ?? (p.template_id === STAGE_TEMPLATE ? STAGE_TASK_LABEL : ""),
       botName: BOT_BY_ID.get(p.bot)?.name ?? p.bot,
       canApprove: Boolean(session && canApprove(session.name, p)),
     });

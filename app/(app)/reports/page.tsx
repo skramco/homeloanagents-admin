@@ -4,6 +4,7 @@ import { loadScores, rate } from "@/lib/autonomy";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
 import { currentVestaEnv } from "@/lib/vesta/config";
 import { buildDigest } from "@/lib/digest";
+import { STAGE_TEMPLATE, STAGE_TASK_LABEL } from "@/lib/tasks/stage-move";
 
 /**
  * Reports: are loans moving, are decisions waiting, how much did bots and people get done, and
@@ -12,7 +13,7 @@ import { buildDigest } from "@/lib/digest";
 export default async function ReportsPage() {
   const env = await currentVestaEnv();
   const ov = await loadOverview();
-  const [r, scored, digest] = await Promise.all([loadReports(env, ov.targets.stages), loadScores({ bot: (id) => BOT_BY_ID.get(id)?.name ?? id, task: (id) => TEMPLATE_BY_ID.get(id)?.task ?? id }), buildDigest(env)]);
+  const [r, scored, digest] = await Promise.all([loadReports(env, ov.targets.stages), loadScores({ bot: (id) => BOT_BY_ID.get(id)?.name ?? id, task: (id) => TEMPLATE_BY_ID.get(id)?.task ?? (id === STAGE_TEMPLATE ? STAGE_TASK_LABEL : id) }), buildDigest(env)]);
   const active = Array.from(ov.aging.values()).filter((a) => a.active);
   const owners = new Map<string, { loans: number; stuck: number }>();
   for (const a of active) {

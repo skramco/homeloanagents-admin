@@ -90,7 +90,7 @@ function Card({ row, isMark }: { row: WelcomeRow; isMark: boolean }) {
       {row.needsCitizenshipSave ? (
         <div className="btn-row" style={{ alignItems: "center" }}>
           <button className="btn" disabled={pending} onClick={() => run(() => saveAnswersAction(row.loan.id))}>Save answers to Vesta</button>
-          <span className="small muted">Writes citizenship and occupancy onto the Vesta loan as the Intake bot. Pricing needs citizenship on the loan.</span>
+          <span className="small muted">Writes citizenship, occupancy and, for a one-unit home, the number of units onto the Vesta loan as the Intake bot. Pricing needs them on the loan.</span>
         </div>
       ) : null}
 

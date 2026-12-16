@@ -6,6 +6,7 @@ import { authorityLabel, DEVIATION_BY_CODE, STATE_BY_CODE } from "./map";
 import { checklistForLoan } from "./service";
 import { stageProgress } from "./stages";
 import { vestaLoanUrl } from "./vesta-actions";
+import { canRunStageTest, currentStageName, stageMoveOptions } from "./stage-move";
 
 export function stateCard(code: string | null): StateCard | null {
   if (!code) return null;
@@ -30,8 +31,8 @@ export function stateCard(code: string | null): StateCard | null {
 export async function loanTasksProps(loan: Loan, vLoan: Record<string, unknown> | null, env: string, actor: string): Promise<LoanTasksProps> {
   const r = await checklistForLoan(loan, vLoan, { env, actor });
   const c = r.checklist;
-  const stages = Array.isArray(vLoan?.loanStages) ? (vLoan!.loanStages as { templateName?: string }[]) : [];
-  const vestaStage = loan.vestaStage ?? stages.at(-1)?.templateName ?? null;
+  // Live from Vesta first: the loan page reads Vesta anyway, and the saved copy can be 30 minutes old.
+  const vestaStage = currentStageName(vLoan, loan.vestaStage);
   const sp = stageProgress(c.tasks, vestaStage);
   const vestaId = loan.source === "vesta" ? loan.id.replace(/^v-/, "") : null;
   return {
@@ -51,5 +52,7 @@ export async function loanTasksProps(loan: Loan, vLoan: Record<string, unknown> 
     saved: r.db.ok && !r.saveError,
     savedWhy: r.db.ok ? r.saveError : r.db.why,
     vestaUrl: vestaLoanUrl(env, vestaId),
+    stageOptions: vestaId ? stageMoveOptions(vLoan, vestaStage) : [],
+    canTest: canRunStageTest(actor, env),
   };
 }

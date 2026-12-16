@@ -17,6 +17,8 @@ import {
   proposePlanAction,
   setLoanFact,
   setLoanFacts,
+  finishStageForTestAction,
+  proposeStageMoveAction,
   setTaskStatus,
   signOffTask,
   waiveTask,
@@ -54,6 +56,10 @@ export type LoanTasksProps = {
   saved: boolean;
   savedWhy: string | null;
   vestaUrl: string | null;
+  /** Stages a bot can move this loan to (names as Vesta lists them on the loan). */
+  stageOptions: string[];
+  /** BETA test shortcut available to this person. */
+  canTest: boolean;
 };
 
 const TONE: Record<TaskStatus, string> = {
@@ -143,6 +149,7 @@ export function LoanTasks(p: LoanTasksProps) {
             </div>
           ))}
         </div>
+        {p.stageOptions.length || p.canTest ? <StageControls p={p} /> : null}
         <div className="sum-row">
           <Sum label="Now working on" value={s.currentPhase ?? "—"} />
           <Sum label="Next deadline" value={s.next ? `${s.next.id} · ${fmt(s.next.dueDate)}` : "None set"} sub={s.next ? `${s.next.daysLeft !== null && s.next.daysLeft < 0 ? `${-s.next.daysLeft} bd late` : s.next.daysLeft === 0 ? "due today" : `${s.next.daysLeft} bd left`}${s.next.hardGate ? " · hard gate" : ""}` : undefined} tone={s.next && (s.next.daysLeft ?? 9) < 0 ? "late" : undefined} />
@@ -304,6 +311,40 @@ function TaskRowView({ x, open, onToggle, loanRef, events, canWrite, jump }: { x
         </span>
       </button>
       {open ? <TaskDetail x={x} loanRef={loanRef} events={events} canWrite={canWrite} jump={jump} /> : null}
+    </div>
+  );
+}
+
+/** Move the loan to another Vesta stage (a bot plan someone OKs), and the BETA test shortcut. */
+function StageControls({ p }: { p: LoanTasksProps }) {
+  const { pending, msg, run } = useAct();
+  const next = p.stageOptions.find((n) => p.stages.findIndex((st) => st.stage.name.toLowerCase() === n.toLowerCase()) > p.currentStage) ?? p.stageOptions[0] ?? "";
+  const [to, setTo] = useState(next);
+  const testable = p.stages.map((st, i) => ({ st, i })).filter(({ st }) => st.total > st.done);
+  const [testStage, setTestStage] = useState(String(testable.find(({ i }) => i >= p.currentStage)?.i ?? testable[0]?.i ?? ""));
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      {p.stageOptions.length ? (
+        <div className="btn-row small" style={{ alignItems: "center" }}>
+          <span className="muted">Move in Vesta to</span>
+          <select className="input" style={{ flex: "0 1 200px" }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="Move to stage">
+            {p.stageOptions.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <button type="button" className="btn" disabled={pending || !to} onClick={() => run(() => proposeStageMoveAction(p.loanRef, p.vestaStageName, to))}>Have a bot plan it</button>
+          <span className="muted">Runs only after someone OKs it in Inbox, Bot plans.</span>
+        </div>
+      ) : null}
+      {p.canTest && testable.length ? (
+        <div className="btn-row small" style={{ alignItems: "center" }}>
+          <span className="pill attention">BETA test</span>
+          <select className="input" style={{ flex: "0 1 200px" }} value={testStage} onChange={(e) => setTestStage(e.target.value)} aria-label="Stage to finish">
+            {testable.map(({ st, i }) => <option key={st.stage.name} value={i}>{st.stage.name} ({st.total - st.done} open)</option>)}
+          </select>
+          <button type="button" className="btn" disabled={pending || testStage === ""} onClick={() => run(() => finishStageForTestAction(p.loanRef, Number(testStage)))}>Mark its open tasks done</button>
+          <span className="muted">Test loans only: marks every open task in the stage done, with test sign-offs, logged as a test run.</span>
+        </div>
+      ) : null}
+      {msg ? <span className="small" style={{ color: msg.ok ? "var(--emerald-800)" : "#A3261B" }}>{msg.text}</span> : null}
     </div>
   );
 }

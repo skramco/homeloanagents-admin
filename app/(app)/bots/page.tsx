@@ -16,6 +16,7 @@ import { AGENT_ASK } from "@/lib/tasks/runner";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "@/lib/tasks/map";
 import { levelOf, loadLadder, loadScores, qualifies, rate, LEVEL_LABEL, LEVEL_NOTE, BAR } from "@/lib/autonomy";
 import { LadderTable, type LadderRow } from "@/components/LadderTable";
+import { STAGE_TEMPLATE, STAGE_TASK_LABEL } from "@/lib/tasks/stage-move";
 
 /** Vesta webhook events received in the last 24 hours, or why we can't tell. */
 async function webhookCount(): Promise<{ count: number | null; note: string }> {
@@ -53,7 +54,7 @@ export default async function BotsPage({ searchParams }: { searchParams: Promise
     loadBotSettings(),
     verifySessionValue((await cookies()).get(SESSION_COOKIE)?.value),
     loadLadder(),
-    loadScores({ bot: (id) => BOT_BY_ID.get(id)?.name ?? id, task: (id) => TEMPLATE_BY_ID.get(id)?.task ?? id }),
+    loadScores({ bot: (id) => BOT_BY_ID.get(id)?.name ?? id, task: (id) => TEMPLATE_BY_ID.get(id)?.task ?? (id === STAGE_TEMPLATE ? STAGE_TASK_LABEL : id) }),
   ]);
   const me = session?.name ?? "";
   const byKey = new Map(scored.scores.map((x) => [x.key, x]));

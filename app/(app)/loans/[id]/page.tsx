@@ -13,6 +13,7 @@ import { loadTargets } from "@/lib/tasks/targets";
 import { ROLES } from "@/lib/sample-data";
 import { after } from "next/server";
 import { saveCachedDetail } from "@/lib/vesta/loan-cache";
+import { currentStageName } from "@/lib/tasks/stage-move";
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -34,8 +35,10 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
   // The full loan fills header fields the pipeline view may not carry.
   const h = vesta.headline;
   const gap = (v: string) => !v || v === "Not set" || v === "—" || v === "Not locked" || v.startsWith("Loan #") || v === "Unnamed borrower";
+  const liveStage = currentStageName(raw ?? null, loan.vestaStage);
   const merged = {
     ...loan,
+    vestaStage: liveStage,
     name: gap(loan.name) && h.name ? h.name : loan.name,
     state: gap(loan.state) && h.state ? h.state : loan.state,
     purpose: gap(loan.purpose) && h.purpose ? h.purpose : loan.purpose,
@@ -45,7 +48,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
     closing: !loan.closing && h.closing ? h.closing : loan.closing,
     conditions: vesta.conditions.map(({ text, owner, status }) => ({ text, owner, status })),
   };
-  const aging = loanAging(loan, tasks ? { summary: tasks.summary, tasks: tasks.tasks, facts: tasks.facts } : undefined, tracking.byVestaId.get(vestaId.toLowerCase()), targets);
+  const aging = loanAging({ ...loan, vestaStage: liveStage }, tasks ? { summary: tasks.summary, tasks: tasks.tasks, facts: tasks.facts } : undefined, tracking.byVestaId.get(vestaId.toLowerCase()), targets);
   return (
     <LoanFile
       loan={merged}
