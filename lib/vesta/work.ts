@@ -11,7 +11,7 @@ type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export type FieldScope = "loan" | "property" | "borrower";
-export type FieldType = "date" | "money" | "int" | "text" | "email" | "enum";
+export type FieldType = "date" | "money" | "int" | "text" | "email" | "enum" | "bool";
 export type WorkField = { key: string; label: string; scope: FieldScope; type: FieldType; options?: { value: string; label: string }[] };
 
 const opts = (pairs: [string, string][]) => pairs.map(([value, label]) => ({ value, label }));
@@ -21,6 +21,7 @@ export const WORK_FIELDS: WorkField[] = [
   { key: "lastName", label: "Last name", scope: "borrower", type: "text" },
   { key: "emailAddress", label: "Email", scope: "borrower", type: "email" },
   { key: "dateOfBirth", label: "Date of birth", scope: "borrower", type: "date" },
+  { key: "intentToOccupy", label: "Will live in the home", scope: "borrower", type: "bool", options: opts([["true", "Yes"], ["false", "No"]]) },
   {
     key: "citizenshipType",
     label: "Citizenship",
@@ -50,7 +51,7 @@ export const WORK_FIELDS: WorkField[] = [
 
 export const FIELD_BY_KEY = new Map(WORK_FIELDS.map((f) => [`${f.scope}.${f.key}`, f]));
 
-export type WorkValue = string | number | null;
+export type WorkValue = string | number | boolean | null;
 
 /** Checks and converts one typed-in value. Returns the value for Vesta, or an error. */
 export function parseField(f: WorkField, raw: string): { ok: true; value: WorkValue } | { ok: false; error: string } {
@@ -69,6 +70,8 @@ export function parseField(f: WorkField, raw: string): { ok: true; value: WorkVa
     }
     case "email":
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.length <= 200 ? { ok: true, value: v } : { ok: false, error: `${f.label}: use an email address.` };
+    case "bool":
+      return v === "true" || v === "false" ? { ok: true, value: v === "true" } : { ok: false, error: `${f.label}: pick Yes or No.` };
     case "enum":
       return f.options?.some((o) => o.value === v) ? { ok: true, value: v } : { ok: false, error: `${f.label}: pick one of the choices.` };
     default:
@@ -151,6 +154,19 @@ export function employmentIncomeBody(borrowerId: string, employer: string, month
     employer: { employmentClassificationType: "Primary", status: "Current", name: employer },
     statedEmploymentBaseIncome: { amount: monthly, amountType: "Monthly" },
   };
+}
+
+/** An AUS job's state in plain words. Vesta's errors are passed through as they are. */
+export function ausJobText(job: unknown): { done: boolean; ok: boolean; text: string } {
+  const j = isObj(job) ? job : {};
+  const status = s(j.jobStatus);
+  const errors = Array.isArray(j.errors) ? j.errors.map((e) => s(e)).filter(Boolean) : [];
+  if (status === "Completed") return { done: true, ok: true, text: "AUS finished. Read the findings in Vesta, then mark SU-08 done." };
+  if (status === "Failed") {
+    const why = errors.map((e) => (/not authenticated/i.test(e) ? `${e} (the AUS login for this Vesta user isn't set up)` : e));
+    return { done: true, ok: false, text: `AUS failed: ${why.join(" · ") || "no reason given"}` };
+  }
+  return { done: false, ok: true, text: "AUS is running…" };
 }
 
 export const AUS_ENGINES = opts([["FannieMaeDesktopUnderwriter", "Fannie Mae DU"], ["FreddieMacLoanProductAdvisor", "Freddie Mac LPA"]]);

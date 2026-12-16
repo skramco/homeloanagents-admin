@@ -50,3 +50,15 @@ test("a new income matches the shape of Vesta's spec example", () => {
     statedEmploymentBaseIncome: { amount: 10000, amountType: "Monthly" },
   });
 });
+
+test("yes/no fields and AUS job results read in plain words", async () => {
+  const { ausJobText } = await import("../lib/vesta/work");
+  assert.deepEqual(parseField(f("borrower.intentToOccupy"), "true"), { ok: true, value: true });
+  assert.equal(parseField(f("borrower.intentToOccupy"), "maybe").ok, false);
+  assert.equal(ausJobText({ jobStatus: "InProgress", errors: [] }).done, false);
+  const lpa = ausJobText({ jobStatus: "Failed", errors: ["Borrower's DOB is required when the Party Role Type is Borrower."] });
+  assert.equal(lpa.ok, false);
+  assert.match(lpa.text, /DOB is required/);
+  assert.match(ausJobText({ jobStatus: "Failed", errors: ["User not authenticated"] }).text, /AUS login/);
+  assert.equal(ausJobText({ jobStatus: "Completed", errors: [] }).ok, true);
+});

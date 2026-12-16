@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AUS_ENGINES, WORK_FIELDS, type FieldScope, type WorkData } from "@/lib/vesta/work";
-import { addIncome, loadStageAssignees, moveStageNow, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
+import { addIncome, checkAus, loadStageAssignees, moveStageNow, type StageAssignees, recordEconsent, runAus, saveWorkFields, type WorkResult } from "@/app/(app)/work-actions";
 
 export type WorkLoanProps = { data: WorkData; stageName: string | null; stageOptions: string[]; env: string; vestaUrl: string | null };
 
@@ -136,7 +136,7 @@ function Section({ scope, title, d }: { scope: FieldScope; title: string; d: Wor
         {fields.map((f) => (
           <label key={f.key} className="stack" style={{ gap: 4 }}>
             <span className="small muted">{f.label}</span>
-            {f.type === "enum" ? (
+            {f.type === "enum" || f.type === "bool" ? (
               <select className="input" value={vals[f.key] ?? ""} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })}>
                 <option value="">Not set</option>
                 {f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -197,6 +197,33 @@ function Actions({ d }: { d: WorkData }) {
   const [engine, setEngine] = useState(AUS_ENGINES[0].value);
   const [sure, setSure] = useState<string | null>(null);
   const loanRef = `v-${d.vestaId}`;
+  const router = useRouter();
+  const [aus, setAus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [ausBusy, setAusBusy] = useState(false);
+  const submitAus = async () => {
+    setSure(null);
+    setAusBusy(true);
+    setAus({ ok: true, text: "Submitting…" });
+    const r = await runAus(loanRef, engine);
+    if (!r.ok) {
+      setAus({ ok: false, text: r.error });
+      setAusBusy(false);
+      return;
+    }
+    setAus({ ok: true, text: `${r.note} Waiting for the result…` });
+    for (let i = 0; i < 40; i++) {
+      await new Promise((res) => setTimeout(res, 3000));
+      const c = await checkAus(loanRef, r.jobId);
+      if (c.done) {
+        setAus({ ok: c.ok, text: c.text });
+        setAusBusy(false);
+        router.refresh();
+        return;
+      }
+    }
+    setAus({ ok: true, text: "AUS is still running after two minutes. Check the result in Vesta." });
+    setAusBusy(false);
+  };
   return (
     <section className="card" style={{ gap: 12 }}>
       <h2>Actions</h2>
@@ -219,11 +246,13 @@ function Actions({ d }: { d: WorkData }) {
         </select>
         {sure === "aus" ? (
           <>
-            <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => runAus(loanRef, engine), () => setSure(null))}>Yes, submit to {AUS_ENGINES.find((e) => e.value === engine)?.label}</button>
+            <button type="button" className="btn primary" disabled={pending || ausBusy} onClick={() => submitAus()}>Yes, submit to {AUS_ENGINES.find((e) => e.value === engine)?.label}</button>
             <button type="button" className="btn" onClick={() => setSure(null)}>Cancel</button>
           </>
-        ) : <button type="button" className="btn" disabled={pending} onClick={() => setSure("aus")}>Submit (SU-08)</button>}
+        ) : <button type="button" className="btn" disabled={pending || ausBusy} onClick={() => setSure("aus")}>Submit (SU-08)</button>}
       </div>
+      {aus ? <Msg m={aus} /> : null}
+      <span className="small muted">AUS needs credit pulled first, plus the borrower&apos;s date of birth and whether they&apos;ll live in the home.</span>
       <span className="small muted">Coming next: pull credit, send disclosures and order the appraisal. Each needs UFF&apos;s vendor settings in Vesta first.</span>
       <Msg m={msg} />
     </section>
