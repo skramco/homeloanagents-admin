@@ -8,7 +8,12 @@ import { phaseOwner } from "@/lib/tasks/stages";
 import { ALWAYS_RULE, TASK_ACTIONS, canAlways } from "@/lib/tasks/task-kinds";
 import type { WelcomeRow } from "@/lib/welcome-run";
 import { finishStageForTestAction } from "@/app/(app)/task-actions";
-import { doTaskAction, doneWithNoteAction, setAlwaysAction, skipWithNoteAction } from "@/app/(app)/do-actions";
+import { botCheckAction, doTaskAction, doneWithNoteAction, recordOutsideDeliveryAction, setAlwaysAction, skipWithNoteAction, type OutsideMethod } from "@/app/(app)/do-actions";
+import type { BotCheck } from "@/lib/tasks/bot-check";
+import { stepsFor } from "@/lib/tasks/task-steps";
+import { BOT_BY_ID } from "@/lib/tasks/map";
+import type { Draft } from "@/lib/drafts";
+import { LoanDraftCard, type SendInfo } from "./DraftQueue";
 import { runPricingAction } from "@/app/(app)/welcome-actions";
 import { FactsPanel, TaskDetail, TONE, StateDetails, type LoanTasksProps } from "./tasks/LoanTasks";
 import { Application, AssetOrderBox, AusBox, ContactBox, IncomeOrderBox, MiBox, CreditBox, DisclosureBox, EconsentBox, Income, SCOPES, Section, Stage, type WorkLoanProps } from "./WorkLoan";
@@ -46,7 +51,7 @@ const Note = ({ m }: { m: Msg }) => (m ? <span className="small" style={{ color:
  * The loan page: what's next, this stage's tasks in order, and moving the loan on. Each task has
  * "Do it" (a bot or this page does it now), "I did it", and "Always" where a bot may do it every time.
  */
-export function LoanWorkbench({ p, work, pricing }: { p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null }) {
+export function LoanWorkbench({ p, work, pricing, drafts = [], send = null, loanName = "this loan" }: { p: LoanTasksProps; loanName?: string; work: WorkLoanProps | null; pricing: WelcomeRow | null; drafts?: Draft[]; send?: SendInfo | null }) {
   const owner = phaseOwner();
   const current = p.currentStage >= 0 ? p.currentStage : 0;
   const [view, setView] = useState(current);
@@ -63,11 +68,16 @@ export function LoanWorkbench({ p, work, pricing }: { p: LoanTasksProps; work: W
   // Open tasks left behind in stages the loan already passed.
   const behind = p.stages.slice(0, current).map((st, i) => ({ st, i, n: p.tasks.filter((x) => owner.get(x.t.phase) === i && x.status !== "not_applicable" && !CLEARED.includes(x.status)).length })).filter((b) => b.n > 0);
 
+  // Drafted messages waiting to send, by the task whose follow-up they carry.
+  const draftFor = (id: string) => drafts.find((d) => d.taskIds?.includes(id)) ?? null;
+  const toDraft = (id: string) => document.getElementById(`draft-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const line = (x: ComputedTask) => (
     <TaskLine
       key={x.t.id}
       x={x}
       p={p}
+      draft={draftFor(x.t.id)}
+      onDraft={toDraft}
       open={openId === x.t.id}
       onToggle={() => toggle(x.t.id)}
       onOpen={() => setOpenId(x.t.id)}
@@ -76,7 +86,7 @@ export function LoanWorkbench({ p, work, pricing }: { p: LoanTasksProps; work: W
         setAusGo(Date.now());
       }}
     >
-      {openId === x.t.id ? <TaskPanel x={x} p={p} work={work} pricing={pricing} ausGo={ausGo} jump={(id) => { setOpenId(id); setTimeout(() => document.getElementById(`task-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }} /> : null}
+      {openId === x.t.id ? <TaskPanel x={x} p={p} work={work} pricing={pricing} ausGo={ausGo} draft={draftFor(x.t.id)} onDraft={toDraft} jump={(id) => { setOpenId(id); setTimeout(() => document.getElementById(`task-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }} /> : null}
     </TaskLine>
   );
 
@@ -93,6 +103,25 @@ export function LoanWorkbench({ p, work, pricing }: { p: LoanTasksProps; work: W
             <span key={b.st.stage.name}>{k ? ", " : ""}<button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => { setView(b.i); setOpenId(null); }}>{b.n} in {b.st.stage.name}</button></span>
           ))}
         </div>
+      ) : null}
+
+      {drafts.length && send ? (
+        <section className="card" style={{ gap: 10, borderColor: "#B7791F" }}>
+          <div className="btn-row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+            <h2>{drafts.length === 1 ? "1 message" : `${drafts.length} messages`} waiting for you to send</h2>
+            <span className="small muted">The bots drafted {drafts.length === 1 ? "this" : "these"} from the loan. Nothing goes out until you approve. Also in the Inbox.</span>
+          </div>
+          {drafts.map((d) => (
+            <div key={d.id} id={`draft-${d.id}`} className="stack" style={{ gap: 4 }}>
+              {d.taskIds?.length ? (
+                <span className="small muted">
+                  For {d.taskIds.map((id, i) => <span key={id}>{i ? ", " : ""}<button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={() => setOpenId(id)}>{p.tasks.find((x) => x.t.id === id)?.t.task ?? id}</button></span>)}
+                </span>
+              ) : null}
+              <LoanDraftCard d={d} loanName={loanName} send={send} />
+            </div>
+          ))}
+        </section>
       ) : null}
 
       <section className="card" style={{ gap: 10, borderColor: "var(--emerald-700)" }}>
@@ -165,19 +194,32 @@ export function LoanWorkbench({ p, work, pricing }: { p: LoanTasksProps; work: W
   );
 }
 
-function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: ComputedTask; p: LoanTasksProps; open: boolean; onToggle: () => void; onOpen: () => void; onAus: () => void; children: React.ReactNode }) {
+function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, children }: { x: ComputedTask; p: LoanTasksProps; open: boolean; onToggle: () => void; onOpen: () => void; onAus: () => void; draft: Draft | null; onDraft: (id: string) => void; children: React.ReactNode }) {
   const t = x.t;
   const a = TASK_ACTIONS[t.id];
-  const { pending, msg, run } = useRun();
+  const { pending, msg, run, setMsg } = useRun();
   const [noting, setNoting] = useState(false);
   const [what, setWhat] = useState("");
+  const [check, setCheck] = useState<BotCheck | null>(null);
+  const [checking, startCheck] = useTransition();
+  const botName = BOT_BY_ID.get(t.owner_bot)?.name ?? "The";
+  // No button of its own: the task's bot reads the Vesta loan, says what's done or missing, and drafts the note.
+  const askBot = () =>
+    startCheck(async () => {
+      setMsg(null);
+      const r = await botCheckAction(p.loanRef, t.id);
+      if (!r.ok) return setMsg({ ok: false, text: r.error });
+      setCheck(r.check);
+      setWhat(r.check.note);
+      setNoting(true);
+    });
   const cleared = CLEARED.includes(x.status);
   const blockers = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
   const blocked = blockers.length > 0;
   const always = p.always.includes(t.id);
   const doIt = () => {
     if (!a) return;
-    if (a.kind === "compliance") run(() => doTaskAction(p.loanRef, t.id));
+    if (a.kind === "compliance" || a.kind === "delivery") run(() => doTaskAction(p.loanRef, t.id));
     else if (a.kind === "aus") onAus();
     else if (a.kind === "pricing") run(() => runPricingAction(p.loanRef), onOpen);
     else onOpen();
@@ -193,10 +235,17 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
             {blocked && !cleared ? `Waiting on ${blockers.join(", ")} · ` : ""}
             {cleared ? (x.completedAt ? `Done ${fmt(x.completedAt)}` : STATUS_LABEL[x.status]) : <span className={x.late ? "late-text" : x.atRisk ? "risk-text" : ""}>{dueText(x)}{x.dueDate ? ` (${fmt(x.dueDate)})` : ""}</span>}
             {x.needsSignoff && !x.signedOff && !cleared ? " · needs sign-off" : ""}
+            {draft && !cleared ? <> · <span style={{ color: "#7A4A00", fontWeight: 600 }}>email drafted, waiting to send</span></> : null}
             <span className="mono task-id" style={{ marginLeft: 6 }}>{t.id}</span>
           </span>
         </button>
         <span className="btn-row" style={{ gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+          {!cleared && draft ? (
+            <button type="button" className="btn primary" onClick={() => onDraft(draft.id)} title="The bot drafted this email. Review it and send it.">Review email</button>
+          ) : null}
+          {!cleared && !a ? (
+            <button type="button" className="btn primary" disabled={checking || pending} title={`The ${botName} bot reads the Vesta loan, tells you what's done or missing, and drafts the note. Nothing changes until you save it.`} onClick={askBot}>{checking ? <><span className="spinner" aria-hidden /> Checking Vesta…</> : "Ask the bot"}</button>
+          ) : null}
           {!cleared && doLabel ? (
             <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
           ) : null}
@@ -209,16 +258,31 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, children }: { x: Comput
           {canAlways(t.id) ? <AlwaysSwitch id={t.id} p={p} on={always} /> : null}
         </span>
       </div>
+      {check && !cleared ? <CheckResult c={check} bot={botName} onClose={() => setCheck(null)} /> : null}
       {noting && !cleared ? (
         <div className="btn-row" style={{ alignItems: "center", padding: "0 16px 10px" }}>
           <textarea className="input" rows={2} style={{ flex: "1 1 360px" }} autoFocus placeholder={`What did you do or check? Proof: ${t.output}`} value={what} onChange={(e) => setWhat(e.target.value)} />
           <WriteIt loanRef={p.loanRef} about={{ templateId: t.id }} text={what} onText={setWhat} />
-          <button type="button" className="btn primary" disabled={pending || !what.trim()} onClick={() => run(() => doneWithNoteAction(p.loanRef, t.id, what), () => { setNoting(false); setWhat(""); })}>Save note in Vesta and close</button>
+          <button type="button" className="btn primary" disabled={pending || !what.trim() || /\[[^\]]+\]/.test(what)} title={/\[[^\]]+\]/.test(what) ? "Fill in the [blanks] first" : undefined} onClick={() => run(() => doneWithNoteAction(p.loanRef, t.id, what), () => { setNoting(false); setWhat(""); setCheck(null); })}>Save note in Vesta and close</button>
           <span className="small muted">Goes on the Vesta loan as a note. The task closes only if Vesta saves it.</span>
         </div>
       ) : null}
       {msg ? <div style={{ padding: "0 16px 8px" }}><Note m={msg} /></div> : null}
       {children}
+    </div>
+  );
+}
+
+/** What the bot found on the Vesta loan for a task with no button of its own. */
+function CheckResult({ c, bot, onClose }: { c: BotCheck; bot: string; onClose: () => void }) {
+  const head = c.status === "done" ? "Looks done in Vesta" : c.status === "not_done" ? "Not done yet" : "The bot can't tell from Vesta";
+  return (
+    <div className="stack" style={{ gap: 4, margin: "0 16px 10px", padding: "10px 12px", borderRadius: 8, background: c.status === "done" ? "var(--mint-50, #EEFBF4)" : "#FFF8EC", border: "1px solid var(--line)" }}>
+      <span className="small"><strong>{bot} bot: {head}.</strong> {c.status === "done" ? "Check the note below and save it to close the task." : c.next ?? ""} <button type="button" className="btn link" style={{ padding: 0, minHeight: 0 }} onClick={onClose}>Hide</button></span>
+      {c.found.length ? <span className="small"><span className="muted">{c.status === "done" ? "Found:" : "Related on the loan:"}</span> {c.found.join(" · ")}</span> : null}
+      {c.missing.length ? <span className="small"><span className="muted">Still needed:</span> {c.missing.join(" · ")}</span> : null}
+      {c.status === "done" && c.next ? <span className="small muted">{c.next}</span> : null}
+      {c.why ? <span className="small muted">{c.why}</span> : null}
     </div>
   );
 }
@@ -238,8 +302,9 @@ function AlwaysSwitch({ id, p, on }: { id: string; p: LoanTasksProps; on: boolea
 }
 
 /** What opens under a task: only what it needs, then the details and the less common options. */
-function TaskPanel({ x, p, work, pricing, ausGo, jump }: { x: ComputedTask; p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null; ausGo?: number; jump: (id: string) => void }) {
+function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: ComputedTask; p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null; ausGo?: number; jump: (id: string) => void; draft: Draft | null; onDraft: (id: string) => void }) {
   const a = TASK_ACTIONS[x.t.id];
+  const steps = stepsFor(x.t.id);
   const d = work?.data;
   let body: React.ReactNode = null;
   if (a && d) {
@@ -261,10 +326,23 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump }: { x: ComputedTask; p: L
     if (a.kind === "income") body = <IncomeOrderBox d={d} vendors={a.vendors ?? []} />;
     if (a.kind === "assets") body = <AssetOrderBox d={d} vendors={a.vendors ?? []} />;
     if (a.kind === "mi") body = <MiBox d={d} vendors={a.vendors ?? []} />;
+    if (a.kind === "delivery" && a.delivery && !CLEARED.includes(x.status)) body = <OutsideDelivery loanRef={p.loanRef} templateId={x.t.id} label={a.delivery.label} />;
     if (a.kind === "pricing") body = pricing ? <WelcomeCard row={pricing} isMark={p.isMark} /> : <span className="small muted">Pricing works once the loan is in Vesta with the borrower&apos;s details.</span>;
   }
   return (
     <div className="task-detail">
+      <div className="stack" style={{ gap: 4 }}>
+        <span className="section-label">Steps to complete</span>
+        <ol className="small" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.5 }}>
+          {steps.map((s) => <li key={s}>{s}</li>)}
+        </ol>
+      </div>
+      {draft ? (
+        <div className="btn-row small" style={{ alignItems: "center" }}>
+          <span>The bot drafted an email for this task: <strong>{draft.subject}</strong>.</span>
+          <button type="button" className="btn" onClick={() => onDraft(draft.id)}>Review and send</button>
+        </div>
+      ) : null}
       {body}
       {x.t.output ? <span className="small"><span className="muted">Done means:</span> {x.t.output}</span> : null}
       {canAlways(x.t.id) ? <span className="small muted">{ALWAYS_RULE}</span> : null}
@@ -272,6 +350,33 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump }: { x: ComputedTask; p: L
         <summary className="small" style={{ cursor: "pointer" }}>Details, sign-off and other options</summary>
         <TaskDetail x={x} loanRef={p.loanRef} events={p.events.filter((e) => e.template_id === x.t.id)} canWrite={p.saved} jump={jump} />
       </details>
+    </div>
+  );
+}
+
+/** A delivery made outside Vesta (mailed, handed over, emailed by hand): recorded on the Vesta loan, then the task closes. */
+function OutsideDelivery({ loanRef, templateId, label }: { loanRef: string; templateId: string; label: string }) {
+  const { pending, msg, run } = useRun();
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [method, setMethod] = useState<OutsideMethod>("Mail");
+  const [received, setReceived] = useState(false);
+  if (!open) return <div><button type="button" className="btn link" style={{ padding: 0 }} onClick={() => setOpen(true)}>Sent outside Vesta? Record the delivery</button></div>;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="small muted">Records the {label} as delivered on the Vesta loan (a Vesta delivery record plus a note), then closes the task.</span>
+      <div className="btn-row" style={{ alignItems: "center" }}>
+        <select className="input" style={{ flex: "0 1 180px" }} value={method} onChange={(e) => setMethod(e.target.value as OutsideMethod)} aria-label="How it went out">
+          <option value="Mail">Mailed</option>
+          <option value="InPerson">Handed over in person</option>
+          <option value="Electronic">Emailed outside Vesta</option>
+        </select>
+        <input className="input" type="date" style={{ flex: "0 1 170px" }} value={date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)} aria-label="Date it went out" />
+        <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={received} onChange={(e) => setReceived(e.target.checked)} /> Borrower confirmed receipt</label>
+        <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => recordOutsideDeliveryAction(loanRef, templateId, date, method, received))}>Record in Vesta and close</button>
+        <button type="button" className="btn link" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+      <Note m={msg} />
     </div>
   );
 }

@@ -15,6 +15,8 @@ import { Timeline } from "./LoanTimeline";
 import { VestaDetails } from "./VestaDetails";
 import type { VestaLoanDetail } from "@/lib/vesta/loan";
 import type { LoanTasksProps } from "./tasks/LoanTasks";
+import type { Draft } from "@/lib/drafts";
+import type { SendInfo } from "./DraftQueue";
 import type { WorkLoanProps } from "./WorkLoan";
 import { LoanWorkbench } from "./LoanWorkbench";
 import { ConditionsPanel } from "./ConditionsPanel";
@@ -101,7 +103,7 @@ function OwnerPicker({ loanId, a, owners }: { loanId: string; a: LoanAging; owne
   );
 }
 
-export function LoanFile({ loan: l, vesta, timeline, tasks, work, pricing, aging, history, owners, trackingNote }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; work?: WorkLoanProps | null; pricing?: WelcomeRow | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null }) {
+export function LoanFile({ loan: l, vesta, timeline, tasks, work, pricing, aging, history, owners, trackingNote, drafts, send }: { loan: Loan; vesta?: VestaLoanDetail | null; timeline: LoanTimeline; tasks?: LoanTasksProps | null; work?: WorkLoanProps | null; pricing?: WelcomeRow | null; aging?: LoanAging | null; history?: StageEntry[]; owners?: string[]; trackingNote?: string | null; drafts?: Draft[]; send?: SendInfo }) {
   const [tab, setTab] = useState<Tab>(tasks ? "work" : "timeline");
   const tabs = TABS.filter((t) => (t.id !== "vesta" || vesta) && (t.id !== "work" || tasks));
   const consents = [
@@ -200,7 +202,7 @@ export function LoanFile({ loan: l, vesta, timeline, tasks, work, pricing, aging
             ))}
           </div>
 
-          {tab === "work" && tasks ? <LoanWorkbench p={tasks} work={work ?? null} pricing={pricing ?? null} /> : null}
+          {tab === "work" && tasks ? <LoanWorkbench p={tasks} work={work ?? null} pricing={pricing ?? null} drafts={drafts ?? []} send={send ?? null} loanName={l.name} /> : null}
           {tab === "vesta" && vesta ? <VestaDetails d={vesta} /> : null}
 
           {tab === "overview" && vesta ? <ConditionsPanel loanRef={l.id} cards={vesta.conditionCards} notes={vesta.notes} vestaUrl={tasks?.vestaUrl ?? null} /> : null}

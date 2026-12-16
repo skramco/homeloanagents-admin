@@ -5,10 +5,11 @@
  * only for work that stays inside Vesta and the admin. Anything that reaches the borrower
  * (emails, texts, disclosures) or their credit (credit pulls), and rate locks and underwriting
  * decisions, always needs a person's "Do it" click. AUS is never Always either: some products
- * don't need an AUS run, so a person decides per loan (Mark, 2026-12-16).
+ * don't need an AUS run, so a person decides per loan (Mark, 2026-12-16). Delivery checks only read
+ * Vesta and write a note on the loan, so they may be Always too.
  */
 
-export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance" | "contact" | "disclosure" | "income" | "assets" | "mi";
+export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance" | "contact" | "disclosure" | "income" | "assets" | "mi" | "delivery";
 
 /** internal: stays in Vesta and the admin. borrower / credit / rate: needs a person's click every time. */
 export type Reach = "internal" | "borrower" | "credit" | "rate";
@@ -32,7 +33,22 @@ export type TaskAction = {
   packages?: string[];
   /** kind "income" / "assets" / "mi": the vendors UFF uses, first is the default (Mark, 2026-12-16). */
   vendors?: string[];
+  /** kind "delivery": the Vesta delivery types (Loan.loanDeliveries[].deliveryType) that prove it, and what to call it. */
+  delivery?: { types: string[]; label: string };
 };
+
+/**
+ * Delivery tasks: the document goes out in a Vesta disclosure package (or is recorded as an
+ * outside delivery). "Check Vesta" reads the loan's deliveries, writes a note and closes the task.
+ * Reading Vesta and writing a note is internal work, so Always is allowed.
+ */
+const delivery = (label: string, ...types: string[]): TaskAction => ({
+  kind: "delivery",
+  doIt: "Check Vesta",
+  reach: "internal",
+  calls: "GET /loans/{loanId} (loanDeliveries), POST /loans/{loanId}/notes; outside delivery: POST /loans/{loanId}/disclosures/external-deliveries",
+  delivery: { types, label },
+});
 
 const TITLE = ["TitleAgent", "ClosingAgent", "EscrowAgent"];
 const INSURANCE = ["InsuranceAgent", "PropertyAndCasualtyInsuranceCompany"];
@@ -57,6 +73,16 @@ export const TASK_ACTIONS: Record<string, TaskAction> = {
   "PR-09": { kind: "income", doIt: null, reach: "borrower", vendors: ["Truv", "AccountChek"], calls: "POST /loans/{loanId}/income-verification/order" },
   "PR-12": { kind: "assets", doIt: null, reach: "borrower", vendors: ["AccountChek", "Truv"], calls: "POST /loans/{loanId}/asset-verification/order" },
   "UW-11": { kind: "mi", doIt: null, reach: "internal", vendors: ["Enact"], calls: "POST /loans/{loanId}/mi/view-quotes, then /mi/order" },
+  "DS-04": delivery("Written List of Service Providers", "SSPL", "LoanEstimate"),
+  "DS-05": delivery("Your Home Loan Toolkit", "HomeLoanToolkit"),
+  "DS-06": delivery("homeownership counseling list", "HomeCounselingDisclosure"),
+  "DS-07": delivery("ECOA notice of right to a copy of valuations", "AppraisalDisclosure"),
+  "DS-09": delivery("Affiliated Business disclosure", "AffiliatedBusinessDisclosure"),
+  "DS-10": delivery("4506-C", "Form4506C"),
+  "PR-23": delivery("Notice of Special Flood Hazards", "FloodNotice"),
+  "UW-07": delivery("appraisal copy", "Appraisal"),
+  "CT-08": delivery("Closing Disclosure", "ClosingDisclosure"),
+  "TX-03": delivery("Texas 12-day notice", "Texas12DayNotice"),
   "PR-02": contact("TitleAgent", "title company", TITLE),
   "PR-03": contact("EscrowAgent", "escrow company", ["EscrowAgent", "ClosingAgent", "TitleAgent"]),
   "AL-02": contact("ClosingAgent", "closing agent", TITLE),
