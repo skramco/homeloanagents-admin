@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Loan } from "@/lib/types";
 import type { LoanTimeline } from "@/lib/timeline";
 import { STAGES } from "@/lib/sample-data";
+import { ResendButton } from "./ResendButton";
 
 const TZ = "America/Los_Angeles";
 const when = (iso: string | null) =>
@@ -67,7 +68,12 @@ export function Timeline({ loan: l, t }: { loan: Loan; t: LoanTimeline }) {
                 <span className="muted"> · {x.channel} · {x.title}</span>
               </span>
               {x.text ? <span style={{ whiteSpace: "pre-line" }}>{x.text}</span> : null}
-              {x.status ? <span><span className={`pill ${x.status.tone}`}>{x.status.label}</span></span> : null}
+              {x.status || x.messageId ? (
+                <span className="btn-row" style={{ alignItems: "center", gap: 8 }}>
+                  {x.status ? <span className={`pill ${x.status.tone}`}>{x.status.label}</span> : null}
+                  {x.messageId ? <ResendButton id={x.messageId} to={x.to ?? null} channel={x.channel} /> : null}
+                </span>
+              ) : null}
             </span>
           </div>
         ))}
