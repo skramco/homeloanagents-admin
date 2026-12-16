@@ -5,8 +5,7 @@
  * only for work that stays inside Vesta and the admin. Anything that reaches the borrower
  * (emails, texts, disclosures) or their credit (credit pulls), and rate locks and underwriting
  * decisions, always needs a person's "Do it" click. AUS is never Always either: some products
- * don't need an AUS run, so a person decides per loan (Mark, 2026-12-16). Delivery checks only read
- * Vesta and write a note on the loan, so they may be Always too.
+ * don't need an AUS run, so a person decides per loan (Mark, 2026-12-16).
  */
 
 export type TaskKind = "application" | "econsent" | "credit" | "aus" | "pricing" | "compliance" | "contact" | "disclosure" | "income" | "assets" | "mi" | "delivery";
@@ -38,15 +37,15 @@ export type TaskAction = {
 };
 
 /**
- * Delivery tasks: the document goes out in a Vesta disclosure package (or is recorded as an
- * outside delivery). "Check Vesta" reads the loan's deliveries, writes a note and closes the task.
- * Reading Vesta and writing a note is internal work, so Always is allowed.
+ * Delivery tasks: the document goes out from Vesta, and the task closes by itself when Vesta records
+ * the delivery (vesta-proof.ts). A delivery made outside Vesta (mailed, handed over) can be recorded
+ * from the task, which writes the delivery to Vesta.
  */
 const delivery = (label: string, ...types: string[]): TaskAction => ({
   kind: "delivery",
-  doIt: "Check Vesta",
-  reach: "internal",
-  calls: "GET /loans/{loanId} (loanDeliveries), POST /loans/{loanId}/notes; outside delivery: POST /loans/{loanId}/disclosures/external-deliveries",
+  doIt: null,
+  reach: "borrower",
+  calls: "POST /loans/{loanId}/disclosures/external-deliveries (only for a delivery made outside Vesta; otherwise it closes when Vesta records the delivery)",
   delivery: { types, label },
 });
 
@@ -73,12 +72,6 @@ export const TASK_ACTIONS: Record<string, TaskAction> = {
   "PR-09": { kind: "income", doIt: null, reach: "borrower", vendors: ["Truv", "AccountChek"], calls: "POST /loans/{loanId}/income-verification/order" },
   "PR-12": { kind: "assets", doIt: null, reach: "borrower", vendors: ["AccountChek", "Truv"], calls: "POST /loans/{loanId}/asset-verification/order" },
   "UW-11": { kind: "mi", doIt: null, reach: "internal", vendors: ["Enact"], calls: "POST /loans/{loanId}/mi/view-quotes, then /mi/order" },
-  "DS-04": delivery("Written List of Service Providers", "SSPL", "LoanEstimate"),
-  "DS-05": delivery("Your Home Loan Toolkit", "HomeLoanToolkit"),
-  "DS-06": delivery("homeownership counseling list", "HomeCounselingDisclosure"),
-  "DS-07": delivery("ECOA notice of right to a copy of valuations", "AppraisalDisclosure"),
-  "DS-09": delivery("Affiliated Business disclosure", "AffiliatedBusinessDisclosure"),
-  "DS-10": delivery("4506-C", "Form4506C"),
   "PR-23": delivery("Notice of Special Flood Hazards", "FloodNotice"),
   "UW-07": delivery("appraisal copy", "Appraisal"),
   "CT-08": delivery("Closing Disclosure", "ClosingDisclosure"),

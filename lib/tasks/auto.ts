@@ -4,8 +4,6 @@
  *
  * - Compliance runs (DS-02, CT-03): the bot writes its plan and runs it; a person still reads
  *   the report and marks the task done.
- * - Delivery tasks (Toolkit, counseling list, ECOA notice, SSPL, 4506-C, flood notice, CD...):
- *   the bot reads the loan's deliveries and, when the document went out, notes it and closes the task.
  * - AUS (SU-08): the bot submits DU and marks the task in progress with the job id; the next
  *   sweep checks the job and marks it done, or "needs a person" with Vesta's reasons.
  */
@@ -18,7 +16,6 @@ import { completionBlocker, type Checklist } from "./engine";
 import { BOT_BY_ID, TEMPLATE_BY_ID } from "./map";
 import { approveAndRun, botPlans, proposeOne } from "./plans";
 import { recordBotDone, recordTask, tasksDb, type BotSettings } from "./store";
-import { deliveryNote, findDelivery } from "./delivery";
 import { AUS_JOB_PREFIX, TASK_ACTIONS, autoOn, canAlways, type AutoTasks } from "./task-kinds";
 
 const KEY = "auto_tasks";
@@ -85,22 +82,6 @@ export async function botDoTask(args: { loanRef: string; env: VestaEnv; checklis
       { kind: "status", actor: `bot:${t.owner_bot}`, detail: { to: "in_progress", note: "DU submitted", job: jobId, always: Boolean(args.always), by: args.person, acting_as_vesta_user: user?.id, acting_as_name: user?.name } },
     );
     return err ? { ok: false, message: err } : { ok: true, message: "DU submitted. The result shows on the task when it finishes." };
-  }
-
-  if (a.kind === "delivery" && a.delivery) {
-    // Read the loan's deliveries as the bot; if the document went out, note it on the loan and close the task.
-    const got = await vestaAsBot({ bot: b!, loanRef, templateId, method: "GET", path: `/loans/${vestaId}`, env });
-    if (!got.ok) return { ok: false, message: got.error };
-    const found = findDelivery(got.data, a.delivery.types);
-    if (!found.found) return { ok: false, message: `${found.why} Send it from Vesta (the initial package goes out from DS-03), then check again.` };
-    const text = deliveryNote(a.delivery.label, found);
-    const bot = { id: t.owner_bot, name: BOT_BY_ID.get(t.owner_bot)?.name ?? t.owner_bot };
-    const by = args.always ? "Always" : args.person;
-    const note = await vestaAsBot({ bot: b!, loanRef, templateId, method: "POST", path: `/loans/${vestaId}/notes`, body: { message: `Done: ${t.task}\n${text}\n(${bot.name} bot, ${args.always ? "on its own (Always)" : `asked by ${by}`}, HLA admin)` }, env });
-    if (!note.ok) return { ok: false, message: `Vesta didn't save the note, so the task stays open: ${note.error}` };
-    const user = vestaUserFor(b, env);
-    const err = await recordBotDone(loanRef, templateId, bot, user ?? { id: "unknown", name: null }, text, { method: "POST", path: `/loans/${vestaId}/notes`, status: note.status });
-    return err ? { ok: false, message: `The note is on the Vesta loan, but the task couldn't be closed here: ${err}` } : { ok: true, message: `${text} The ${bot.name} bot noted it in Vesta and closed the task.` };
   }
 
   return { ok: false, message: "A bot can't do this task on its own." };

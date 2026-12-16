@@ -10,9 +10,10 @@ import type { WelcomeRow } from "@/lib/welcome-run";
 import { finishStageForTestAction, signOffTask } from "@/app/(app)/task-actions";
 import { signoffRoles } from "@/lib/tasks/engine";
 import { OUTSIDE_ROLES, ROLE_PEOPLE } from "@/lib/tasks/people";
-import { botCheckAction, doTaskAction, doneWithNoteAction, recordOutsideDeliveryAction, setAlwaysAction, skipWithNoteAction, type OutsideMethod } from "@/app/(app)/do-actions";
+import { botCheckAction, doTaskAction, doneWithNoteAction, recordOutsideDeliveryAction, saveProofAction, setAlwaysAction, skipWithNoteAction, type OutsideMethod } from "@/app/(app)/do-actions";
 import type { BotCheck } from "@/lib/tasks/bot-check";
 import { stepsFor } from "@/lib/tasks/task-steps";
+import { PACKAGE_OF, PROOF, packageItems } from "@/lib/tasks/vesta-proof";
 import { BOT_BY_ID, ROLE_LABEL } from "@/lib/tasks/map";
 import type { Draft } from "@/lib/drafts";
 import { LoanDraftCard, type SendInfo } from "./DraftQueue";
@@ -59,7 +60,13 @@ export function LoanWorkbench({ p, work, pricing, drafts = [], send = null, loan
   const [view, setView] = useState(current);
   const [openId, setOpenId] = useState<string | null>(null);
   const [ausGo, setAusGo] = useState<number | undefined>(undefined);
-  const inStage = p.tasks.filter((x) => owner.get(x.t.phase) === view && x.status !== "not_applicable");
+  // Documents in the initial disclosure package show inside the disclosure task while it's open.
+  const byId = new Map(p.tasks.map((x) => [x.t.id, x]));
+  const inPackage = (x: ComputedTask) => {
+    const parent = PACKAGE_OF[x.t.id] ? byId.get(PACKAGE_OF[x.t.id]) : undefined;
+    return Boolean(parent && parent.status !== "not_applicable" && !CLEARED.includes(parent.status));
+  };
+  const inStage = p.tasks.filter((x) => owner.get(x.t.phase) === view && x.status !== "not_applicable" && !inPackage(x));
   const open = inStage.filter((x) => !CLEARED.includes(x.status)).sort(order);
   const done = inStage.filter((x) => CLEARED.includes(x.status));
   const next = view === current ? open.find((x) => x.status === "needs_human" || x.status === "ready") ?? open[0] ?? null : null;
@@ -232,7 +239,8 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
     else if (a.kind === "pricing") run(() => runPricingAction(p.loanRef), onOpen);
     else onOpen();
   };
-  const doLabel = a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : a.kind === "contact" ? `Add ${a.contact?.label ?? "company"}` : a.kind === "disclosure" ? "Preview and send" : a.kind === "income" ? "Order income check" : a.kind === "assets" ? "Order asset check" : a.kind === "mi" ? "Get MI quotes" : "Open") : null;
+  const proof = PROOF[t.id];
+  const doLabel = a?.kind === "delivery" ? null : a ? a.doIt ?? (a.kind === "application" ? "Fill in" : a.kind === "econsent" ? "Record consent" : a.kind === "credit" ? "Pull credit" : a.kind === "contact" ? `Add ${a.contact?.label ?? "company"}` : a.kind === "disclosure" ? "Preview and send" : a.kind === "income" ? "Order income check" : a.kind === "assets" ? "Order asset check" : a.kind === "mi" ? "Get MI quotes" : "Open") : null;
   return (
     <div id={`task-${t.id}`} className={`task ${open ? "open" : ""}`}>
       <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: "10px 16px" }}>
@@ -243,6 +251,7 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
             {blocked && !cleared ? `Waiting on ${blockers.join(", ")} · ` : ""}
             {cleared ? (x.completedAt ? `Done ${fmt(x.completedAt)}` : STATUS_LABEL[x.status]) : <span className={x.late ? "late-text" : x.atRisk ? "risk-text" : ""}>{dueText(x)}{x.dueDate ? ` (${fmt(x.dueDate)})` : ""}</span>}
             {awaiting ? <> · <strong>Work done by {x.doneBy!.who}. Waiting on sign-off from {signers}.</strong></> : x.needsSignoff && !x.signedOff && !cleared ? ` · sign-off by ${signers}` : ""}
+            {proof && !cleared && !awaiting ? <> · closes when Vesta has <em>{proof.label.toLowerCase()}</em></> : null}
             {draft && !cleared ? <> · <span style={{ color: "#7A4A00", fontWeight: 600 }}>email drafted, waiting to send</span></> : null}
             <span className="mono task-id" style={{ marginLeft: 6 }}>{t.id}</span>
           </span>
@@ -257,13 +266,16 @@ function TaskLine({ x, p, open, onToggle, onOpen, onAus, draft, onDraft, childre
           {!cleared && !awaiting && draft ? (
             <button type="button" className="btn primary" onClick={() => onDraft(draft.id)} title="The bot drafted this email. Review it and send it.">Review email</button>
           ) : null}
-          {!cleared && !awaiting && !a ? (
+          {!cleared && !awaiting && !a && !proof ? (
             <button type="button" className="btn primary" disabled={checking || pending} title={`The ${botName} bot reads the Vesta loan, tells you what's done or missing, and drafts the note. Nothing changes until you save it.`} onClick={askBot}>{checking ? <><span className="spinner" aria-hidden /> Checking Vesta…</> : "Ask the bot"}</button>
+          ) : null}
+          {!cleared && !awaiting && proof?.writable && !a ? (
+            <button type="button" className="btn primary" disabled={pending || blocked} title={blocked ? `Waiting on ${blockers.join(", ")}` : `Fill in ${proof.label.toLowerCase()}; it saves to Vesta and the task closes`} onClick={onOpen}>Fill in</button>
           ) : null}
           {!cleared && !awaiting && doLabel ? (
             <button type="button" className="btn primary" disabled={pending || (blocked && a?.kind !== "application")} title={blocked ? `Waiting on ${blockers.join(", ")}` : a?.doIt ? "A bot does it now" : "Opens what this needs"} onClick={doIt}>{a?.doIt ? `Do it: ${doLabel}` : doLabel}</button>
           ) : null}
-          {!cleared && !awaiting && !a?.selfCompletes ? (
+          {!cleared && !awaiting && !a?.selfCompletes && !proof ? (
             <button type="button" className="btn" disabled={pending || blocked} aria-expanded={noting} title={blocked ? `Waiting on ${blockers.join(", ")}` : "Writes what you did as a note on the Vesta loan, then closes the task"} onClick={() => setNoting(!noting)}>Done</button>
           ) : null}
           {!cleared && !awaiting && a?.canSkip ? (
@@ -319,6 +331,8 @@ function AlwaysSwitch({ id, p, on }: { id: string; p: LoanTasksProps; on: boolea
 function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: ComputedTask; p: LoanTasksProps; work: WorkLoanProps | null; pricing: WelcomeRow | null; ausGo?: number; jump: (id: string) => void; draft: Draft | null; onDraft: (id: string) => void }) {
   const a = TASK_ACTIONS[x.t.id];
   const steps = stepsFor(x.t.id);
+  const proof = PROOF[x.t.id];
+  const items = packageItems(x.t.id).map((id) => p.tasks.find((y) => y.t.id === id)).filter((y): y is ComputedTask => Boolean(y && y.status !== "not_applicable"));
   const d = work?.data;
   let body: React.ReactNode = null;
   if (a && d) {
@@ -357,6 +371,17 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: Co
           <button type="button" className="btn" onClick={() => onDraft(draft.id)}>Review and send</button>
         </div>
       ) : null}
+      {items.length ? (
+        <div className="stack" style={{ gap: 2 }}>
+          <span className="section-label">In this package</span>
+          {items.map((y) => (
+            <span key={y.t.id} className="small">
+              {CLEARED.includes(y.status) ? "✓" : "○"} {y.t.task} <span className="muted">· {CLEARED.includes(y.status) ? (y.evidence ? `Vesta: sent ${fmt(y.evidence.date)}` : "done") : PROOF[y.t.id] ? "closes when Vesta records it" : "confirm with Done after it goes out"}</span> <span className="mono task-id">{y.t.id}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {proof && !CLEARED.includes(x.status) ? <ProofBox x={x} p={p} /> : null}
       {body}
       {x.t.output ? <span className="small"><span className="muted">Done means:</span> {x.t.output}</span> : null}
       {canAlways(x.t.id) ? <span className="small muted">{ALWAYS_RULE}</span> : null}
@@ -364,6 +389,25 @@ function TaskPanel({ x, p, work, pricing, ausGo, jump, draft, onDraft }: { x: Co
         <summary className="small" style={{ cursor: "pointer" }}>Details, sign-off and other options</summary>
         <TaskDetail x={x} loanRef={p.loanRef} events={p.events.filter((e) => e.template_id === x.t.id)} canWrite={p.saved} jump={jump} />
       </details>
+    </div>
+  );
+}
+
+/** The task's Vesta field: filled here, it saves to Vesta and the task closes from Vesta's value. */
+function ProofBox({ x, p }: { x: ComputedTask; p: LoanTasksProps }) {
+  const f = PROOF[x.t.id];
+  const { pending, msg, run } = useRun();
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const blockers = [...new Set([...x.blockedBy, ...x.openGatesUpstream])];
+  if (!f.writable) return <span className="small"><span className="muted">Closes when Vesta records</span> <strong>{f.label}</strong>. <span className="muted">Vesta fills it when the work is done there.</span></span>;
+  return (
+    <div className="btn-row" style={{ alignItems: "center" }}>
+      <label className="small" style={{ display: "flex", gap: 8, alignItems: "center" }}><strong>{f.label}</strong>
+        <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => setDate(e.target.value)} />
+      </label>
+      <button type="button" className="btn primary" disabled={pending || !p.saved || blockers.length > 0} title={blockers.length ? `Waiting on ${blockers.join(", ")}` : undefined} onClick={() => run(() => saveProofAction(p.loanRef, x.t.id, date))}>Save to Vesta</button>
+      <span className="small muted">Writes it on the Vesta loan; the task closes from Vesta&apos;s value.</span>
+      <Note m={msg} />
     </div>
   );
 }

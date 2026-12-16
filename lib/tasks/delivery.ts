@@ -25,11 +25,6 @@ const GOOD = new Set(["Sent", "Completed"]);
 export type DeliveryFound = { found: true; type: string; sentAt: string; how: string; receivedAt: string | null; signedAt: string | null; deliveryId: string | null };
 export type DeliveryCheck = DeliveryFound | { found: false; why: string };
 
-const day = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" });
-};
-
 /** The earliest good delivery of any of these types, or why there isn't one. */
 export function findDelivery(vLoan: unknown, types: string[]): DeliveryCheck {
   if (!isObj(vLoan)) return { found: false, why: "The Vesta loan couldn't be read." };
@@ -59,14 +54,6 @@ export function findDelivery(vLoan: unknown, types: string[]): DeliveryCheck {
     if (v) return { found: true, type: t, sentAt: v, how: "through Vesta", receivedAt: null, signedAt: null, deliveryId: null };
   }
   return { found: false, why: failed.length ? `Vesta shows it ${failed[0]}, so it needs to go out again.` : "Vesta has no record of it going out yet." };
-}
-
-/** The note the bot leaves on the Vesta loan. */
-export function deliveryNote(label: string, d: DeliveryFound): string {
-  const parts = [`${label} delivered ${d.how} on ${day(d.sentAt)}`];
-  if (d.receivedAt) parts.push(`received ${day(d.receivedAt)}`);
-  if (d.signedAt) parts.push(`signed ${day(d.signedAt)}`);
-  return `${parts.join(", ")}.`;
 }
 
 /** Body for POST /loans/{loanId}/disclosures/external-deliveries: a delivery made outside Vesta. */
